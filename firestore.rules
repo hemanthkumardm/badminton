@@ -1,0 +1,66 @@
+rules_version = '2';
+
+// ===============================================================
+// SmashFam (Badminton) — Server-Only Firestore Security Rules
+// ===============================================================
+//
+// Architecture & Access Model:
+//   - All Firestore reads and writes are performed exclusively
+//     server-side inside Next.js API routes using the Firebase
+//     Admin SDK (`firebase-admin`, see `src/lib/store-firestore.ts`).
+//   - There is NO Firebase client SDK and NO Firebase Auth client
+//     SDK in the browser.
+//   - `firebase-admin` authenticates with server-side service
+//     account credentials and bypasses Cloud Firestore Security
+//     Rules entirely.
+//   - Therefore, locking down all client access with `if false`
+//     protects the database (including sensitive fields such as
+//     player `pin_hash`, `is_admin`, and group `invite_code`)
+//     from any direct client/REST/SDK access without affecting
+//     Next.js server API routes.
+//
+// ===============================================================
+// Assumed Data Model (Accessed Exclusively via Admin SDK)
+// ===============================================================
+//
+// Collection: groups/{groupId}
+//   - Group configuration, invite codes, and scoring/rating rules
+//
+// Subcollection: groups/{groupId}/players/{playerId}
+//   - Player profiles, ratings, admin flags (`is_admin`), and
+//     server-hashed PINs (`pin_hash`)
+//
+// Subcollection: groups/{groupId}/polls/{pollDate}
+//   - Daily availability polls
+//
+// Subcollection: groups/{groupId}/polls/{pollDate}/votes/{playerId}
+//   - Individual player poll responses
+//
+// Subcollection: groups/{groupId}/matches/{matchId}
+//   - Live and completed match scores, teams, and rating deltas
+//
+// Subcollection: groups/{groupId}/points_ledger/{entryId}
+//   - Immutable points and attendance reward ledger entries
+//
+// Subcollection: groups/{groupId}/attendance/{matchDate_playerId}
+//   - Per-day player attendance markers
+//
+// Subcollection: groups/{groupId}/expenses/{expenseId}
+//   - Group expense records and splits
+//
+// Subcollection: groups/{groupId}/shuttle_bringers/{playerId}
+//   - Records of players bringing shuttles
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Deny all direct client read and write operations across all
+    // collections and subcollections. All legitimate operations
+    // flow through authenticated Next.js API routes using
+    // `firebase-admin`, which bypasses client security rules.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
