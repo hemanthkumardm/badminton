@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SmashFam</string>
+    <string name="title_activity_main">SmashFam</string>
+    <string name="package_name">com.family.smashfam</string>
+    <string name="custom_url_scheme">com.family.smashfam</string>
+</resources>
