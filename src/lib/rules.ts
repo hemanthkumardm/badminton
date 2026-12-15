@@ -1,3 +1,5 @@
+import type { Group, LedgerEntry, Match, MatchRatingChange, Player } from "./types";
+
 export function round2(val: number): number {
   return Math.round(val * 100) / 100;
 }
@@ -46,4 +48,135 @@ export function hadComeback(
     if (deficit > maxDeficit) maxDeficit = deficit;
   }
   return maxDeficit >= minDeficit;
+}
+
+export interface ComputedRewards {
+  ledgerItems: Omit<LedgerEntry, "id">[];
+  ratingChanges: MatchRatingChange[];
+}
+
+/**
+ * Pure 0.00–5.00 rating protocol + points calculation shared across storage backends.
+ */
+export function computeMatchRewards(params: {
+  group: Group;
+  match: Match;
+  playersMap: Map<string, Player>;
+  attendedTodayIds: Set<string>;
+  nowIso: string;
+}): ComputedRewards {
+  const { group, match, playersMap, attendedTodayIds, nowIso } = params;
+  if (!match.winner) return { ledgerItems: [], ratingChanges: [] };
+
+  const isSingles = match.mode === "singles";
+  const winnerIds = match.winner === "A" ? match.team_a_ids : match.team_b_ids;
+  const loserIds = match.winner === "A" ? match.team_b_ids : match.team_a_ids;
+  const allParticipants = [...winnerIds, ...loserIds];
+
+  const getPlayerRating = (pid: string): number => {
+    const p = playersMap.get(pid);
+    if (!p) return 0;
+    return isSingles ? p.singles_rating : p.doubles_rating;
+  };
+
+  const avgRating = (ids: string[]) => {
+    if (ids.length === 0) return 0;
+    const sum = ids.reduce((acc, id) => acc + getPlayerRating(id), 0);
+    return sum / ids.length;
+  };
+
+  const rA = avgRating(match.team_a_ids);
+  const rB = avgRating(match.team_b_ids);
+  const expectedA = 1 / (1 + Math.pow(10, (rB - rA) / 1.5));
+  const expectedB = 1 - expectedA;
+
+  const sA = match.winner === "A" ? 1 : 0;
+  const sB = 1 - sA;
+  const kFactor = group.rating_k_factor || 0.3;
+
+  const expectedWinner = match.winner === "A" ? expectedA : expectedB;
+  const isUpset = expectedWinner <= 0.4;
+  const margin = Math.abs(match.score_a - match.score_b);
+  const isCloseLoss = margin <= group.close_loss_margin;
+
+  const ledgerItems: Omit<LedgerEntry, "id">[] = [];
+
+  for (const pid of allParticipants) {
+    if (!attendedTodayIds.has(pid) && group.attendance_points > 0) {
+      ledgerItems.push({
+        group_id: group.id,
+        player_id: pid,
+        match_id: match.id,
+        ledger_date: match.match_date,
+        reason: "attendance",
+        points: group.attendance_points,
+        description: "Showed up & played today!",
+        created_at: nowIso,
+      });
+    }
+  }
+
+  for (const pid of winnerIds) {
+    ledgerItems.push({
+      group_id: group.id,
+      player_id: pid,
+      match_id: match.id,
+      ledger_date: match.match_date,
+      reason: "win",
+      points: group.win_points,
+      description: `Won Court ${match.court_number} (${match.score_a}-${match.score_b})`,
+      created_at: nowIso,
+    });
+
+    if (isUpset && group.upset_bonus > 0) {
+      ledgerItems.push({
+        group_id: group.id,
+        player_id: pid,
+        match_id: match.id,
+        ledger_date: match.match_date,
+        reason: "upset_bonus",
+        points: group.upset_bonus,
+        description: "Giant Killer upset bonus!",
+        created_at: nowIso,
+      });
+    }
+  }
+
+  if (isCloseLoss && group.close_loss_points > 0) {
+    for (const pid of loserIds) {
+      ledgerItems.push({
+        group_id: group.id,
+        player_id: pid,
+        match_id: match.id,
+        ledger_date: match.match_date,
+        reason: "close_loss",
+        points: group.close_loss_points,
+        description: `Close match fight (${match.score_a}-${match.score_b})`,
+        created_at: nowIso,
+      });
+    }
+  }
+
+  const ratingChanges: MatchRatingChange[] = [];
+  const applyForSide = (ids: string[], scoreS: number, expected: number) => {
+    const rawShift = kFactor * (scoreS - expected);
+    for (const pid of ids) {
+      const before = round2(getPlayerRating(pid));
+      const after = clampRating(before + rawShift);
+      const delta = round2(after - before);
+      ratingChanges.push({
+        playerId: pid,
+        mode: match.mode,
+        before,
+        after,
+        delta,
+        expectedWin: round2(expected),
+      });
+    }
+  };
+
+  applyForSide(match.team_a_ids, sA, expectedA);
+  applyForSide(match.team_b_ids, sB, expectedB);
+
+  return { ledgerItems, ratingChanges };
 }

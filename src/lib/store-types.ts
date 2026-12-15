@@ -1,0 +1,151 @@
+import type {
+  DashboardState,
+  Expense,
+  Group,
+  Match,
+  Player,
+  PollStatus,
+  PollVote,
+  RotationFormat,
+} from "./types";
+
+export interface StoreError {
+  status: number;
+  message: string;
+  needsPin?: boolean;
+}
+
+export class StoreException extends Error {
+  status: number;
+  needsPin?: boolean;
+  constructor(status: number, message: string, needsPin?: boolean) {
+    super(message);
+    this.status = status;
+    this.needsPin = needsPin;
+  }
+}
+
+export interface BadmintonStore {
+  backendName: "firebase-firestore" | "local-sqlite";
+  getHealth(): Promise<{ ok: boolean; mode: string; groups: number }>;
+  resolveGroup(groupId?: string | null, inviteCode?: string | null): Promise<Group | null>;
+  getDashboardState(params: {
+    groupId?: string | null;
+    playerId?: string | null;
+    inviteCode?: string | null;
+  }): Promise<DashboardState | null>;
+
+  createGroup(input: {
+    name: string;
+    adminName: string;
+    adminAvatar: string;
+    defaultTime?: string;
+    defaultCourts?: number;
+    defaultTargetPoints?: number;
+  }): Promise<{ group: Group; playerId: string }>;
+
+  updateGroupSettings(
+    groupId: string,
+    input: {
+      name?: string;
+      defaultTime?: string;
+      defaultCourts?: number;
+      defaultTargetPoints?: number;
+      winPoints?: number;
+      closeLossPoints?: number;
+      attendancePoints?: number;
+      upsetBonus?: number;
+      ratingKFactor?: number;
+    }
+  ): Promise<void>;
+
+  claimOrSwitchPlayer(input: {
+    groupId: string;
+    playerId: string;
+    action: "claim" | "switch";
+    pin?: string;
+  }): Promise<Player>;
+
+  createPlayer(input: {
+    groupId: string;
+    name: string;
+    avatar: string;
+    skillTier: number;
+    isGuest: boolean;
+    pin?: string;
+  }): Promise<Player>;
+
+  deletePlayer(input: {
+    groupId: string;
+    playerId: string;
+    requesterId?: string | null;
+  }): Promise<void>;
+
+  castVote(input: {
+    groupId: string;
+    playerId: string;
+    cookiePlayerId?: string | null;
+    status: PollStatus;
+    preferredTime?: string | null;
+    bringingShuttles: boolean;
+    note: string;
+  }): Promise<PollVote>;
+
+  updatePoll(
+    groupId: string,
+    input: {
+      title?: string;
+      targetTime?: string;
+      addTimeOption?: string;
+      courtsAvailable?: number;
+      status?: "open" | "locked" | "completed";
+      reminderNote?: string;
+    }
+  ): Promise<void>;
+
+  getCalendarInfo(groupId: string): Promise<{
+    groupName: string;
+    pollId: string;
+    pollDate: string;
+    targetTime: string;
+    reminderNote: string;
+    inNames: string[];
+  } | null>;
+
+  createGeneratedMatches(input: {
+    groupId: string;
+    presentPlayerIds: string[];
+    courtsAvailable?: number;
+    format: RotationFormat;
+    targetPoints?: number;
+    winByTwo: boolean;
+    startImmediately: boolean;
+  }): Promise<{ matches: Match[]; benchPlayerIds: string[] }>;
+
+  createManualMatch(input: {
+    groupId: string;
+    teamAIds: string[];
+    teamBIds: string[];
+    courtNumber: number;
+    targetPoints?: number;
+    winByTwo: boolean;
+  }): Promise<Match>;
+
+  scoreMatch(input: {
+    groupId: string;
+    matchId: string;
+    action: "point_a" | "point_b" | "undo" | "set_final" | "start" | "delete";
+    scoreA?: number;
+    scoreB?: number;
+  }): Promise<{ deleted?: boolean; match?: Match }>;
+
+  createExpense(input: {
+    groupId: string;
+    title: string;
+    amount: number;
+    paidByPlayerId: string;
+    splitPlayerIds: string[];
+  }): Promise<Expense>;
+
+  deleteExpense(groupId: string, expenseId: string): Promise<void>;
+}

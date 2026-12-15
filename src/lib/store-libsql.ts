@@ -1,0 +1,765 @@
+import {
+  ensureTodayPoll,
+  getDb,
+  getTodayDate,
+  hashPin,
+  mapExpense,
+  mapGroup,
+  mapMatch,
+  mapPlayer,
+  mapVote,
+  newId,
+  queryAll,
+  queryOne,
+} from "./db";
+import { buildLeaderboardAndDuos } from "./points";
+import { generateNextMatches } from "./rotation";
+import { checkMatchWinner, computeMatchRewards } from "./rules";
+import { getDashboardState as getLibsqlDashboardState, resolveGroup as resolveLibsqlGroup } from "./state";
+import { StoreException, type BadmintonStore } from "./store-types";
+import type { Match } from "./types";
+
+void buildLeaderboardAndDuos;
+
+function makeInviteCode(name: string): string {
+  const base = name
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .toUpperCase()
+    .slice(0, 4)
+    .padEnd(4, "X");
+  const suffix = Math.floor(10 + Math.random() * 90);
+  return `${base}${suffix}`;
+}
+
+export const libsqlStore: BadmintonStore = {
+  backendName: "local-sqlite",
+
+  async getHealth() {
+    const db = await getDb();
+    const row = await queryOne(db, "SELECT COUNT(*) as cnt FROM groups");
+    return {
+      ok: true,
+      mode: process.env.TURSO_DATABASE_URL ? "turso" : "local-sqlite",
+      groups: Number(row?.cnt ?? 0),
+    };
+  },
+
+  resolveGroup(groupId, inviteCode) {
+    return resolveLibsqlGroup(groupId, inviteCode);
+  },
+
+  getDashboardState(params) {
+    return getLibsqlDashboardState(params);
+  },
+
+  async createGroup(input) {
+    const db = await getDb();
+    const now = new Date().toISOString();
+    const groupId = newId("grp");
+    let inviteCode = makeInviteCode(input.name);
+    while (
+      await queryOne(db, "SELECT 1 FROM groups WHERE invite_code = ?", [
+        inviteCode,
+      ])
+    ) {
+      inviteCode = makeInviteCode(input.name);
+    }
+
+    const timeOptions = ["06:30", "07:00", "18:00", "18:30", "19:00", "19:30"];
+    await db.execute({
+      sql: `INSERT INTO groups (
+        id, name, invite_code, default_time, time_options, default_courts,
+        default_target_points, win_points, close_loss_points, close_loss_margin,
+        attendance_points, upset_bonus, rating_k_factor, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 3, 1, 3, 1, 1, 0.30, ?)`,
+      args: [
+        groupId,
+        input.name,
+        inviteCode,
+        input.defaultTime || "18:30",
+        JSON.stringify(timeOptions),
+        input.defaultCourts || 1,
+        input.defaultTargetPoints || 21,
+        now,
+      ],
+    });
+
+    const playerId = newId("plr");
+    await db.execute({
+      sql: `INSERT INTO players (
+        id, group_id, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, is_admin, is_guest, claimed, created_at
+      ) VALUES (?, ?, ?, ?, 2, 0.0, 0.0, NULL, 1, 0, 1, ?)`,
+      args: [playerId, groupId, input.adminName, input.adminAvatar || "⚡", now],
+    });
+
+    const groupRow = await queryOne(db, "SELECT * FROM groups WHERE id = ?", [
+      groupId,
+    ]);
+    const group = mapGroup(groupRow!);
+    await ensureTodayPoll(db, group);
+    return { group, playerId };
+  },
+
+  async updateGroupSettings(groupId, input) {
+    const db = await getDb();
+    const group = await resolveLibsqlGroup(groupId, null);
+    if (!group) throw new StoreException(404, "Group not found");
+
+    await db.execute({
+      sql: `UPDATE groups SET
+        name = ?, default_time = ?, default_courts = ?, default_target_points = ?,
+        win_points = ?, close_loss_points = ?, attendance_points = ?,
+        upset_bonus = ?, rating_k_factor = ?
+       WHERE id = ?`,
+      args: [
+        (input.name || group.name).trim(),
+        input.defaultTime || group.default_time,
+        Math.max(1, Math.min(2, Number(input.defaultCourts ?? group.default_courts))),
+        [11, 15, 21].includes(Number(input.defaultTargetPoints))
+          ? Number(input.defaultTargetPoints)
+          : group.default_target_points,
+        Math.max(1, Number(input.winPoints ?? group.win_points)),
+        Math.max(0, Number(input.closeLossPoints ?? group.close_loss_points)),
+        Math.max(0, Number(input.attendancePoints ?? group.attendance_points)),
+        Math.max(0, Number(input.upsetBonus ?? group.upset_bonus)),
+        Math.max(0.1, Math.min(0.6, Number(input.ratingKFactor ?? group.rating_k_factor))),
+        group.id,
+      ],
+    });
+  },
+
+  async claimOrSwitchPlayer({ groupId, playerId, action, pin }) {
+    const db = await getDb();
+    const row = await queryOne(
+      db,
+      "SELECT * FROM players WHERE id = ? AND group_id = ?",
+      [playerId, groupId]
+    );
+    if (!row) throw new StoreException(404, "Player not found");
+
+    const providedPin = pin ? pin.trim() : "";
+    if (row.pin_hash) {
+      if (!providedPin || hashPin(providedPin) !== row.pin_hash) {
+        throw new StoreException(
+          403,
+          "Incorrect 4-digit PIN for this player.",
+          true
+        );
+      }
+    } else if (action === "claim" && providedPin) {
+      if (!/^\d{4}$/.test(providedPin)) {
+        throw new StoreException(400, "PIN must be exactly 4 digits.");
+      }
+      await db.execute({
+        sql: "UPDATE players SET pin_hash = ? WHERE id = ?",
+        args: [hashPin(providedPin), playerId],
+      });
+    }
+
+    await db.execute({
+      sql: "UPDATE players SET claimed = 1 WHERE id = ?",
+      args: [playerId],
+    });
+    const updated = await queryOne(db, "SELECT * FROM players WHERE id = ?", [
+      playerId,
+    ]);
+    return mapPlayer(updated!);
+  },
+
+  async createPlayer({ groupId, name, avatar, skillTier, isGuest, pin }) {
+    const db = await getDb();
+    const dup = await queryOne(
+      db,
+      "SELECT id FROM players WHERE group_id = ? AND LOWER(name) = LOWER(?)",
+      [groupId, name]
+    );
+    if (dup) {
+      throw new StoreException(
+        409,
+        `"${name}" is already in this family group! Tap their name to claim it.`
+      );
+    }
+
+    const id = newId("plr");
+    const now = new Date().toISOString();
+    await db.execute({
+      sql: `INSERT INTO players (
+        id, group_id, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, is_admin, is_guest, claimed, created_at
+      ) VALUES (?, ?, ?, ?, ?, 0.0, 0.0, ?, 0, ?, ?, ?)`,
+      args: [
+        id,
+        groupId,
+        name,
+        avatar,
+        skillTier,
+        pin ? hashPin(pin) : null,
+        isGuest ? 1 : 0,
+        isGuest ? 0 : 1,
+        now,
+      ],
+    });
+    const created = await queryOne(db, "SELECT * FROM players WHERE id = ?", [
+      id,
+    ]);
+    return mapPlayer(created!);
+  },
+
+  async deletePlayer({ groupId, playerId, requesterId }) {
+    const db = await getDb();
+    const target = await queryOne(
+      db,
+      "SELECT id, is_guest, pin_hash FROM players WHERE id = ? AND group_id = ?",
+      [playerId, groupId]
+    );
+    if (!target) throw new StoreException(404, "Player not found");
+
+    const requester = requesterId
+      ? await queryOne(
+          db,
+          "SELECT id, is_admin FROM players WHERE id = ? AND group_id = ?",
+          [requesterId, groupId]
+        )
+      : undefined;
+
+    if (
+      !Number(target.is_guest) &&
+      requesterId !== playerId &&
+      !Number(requester?.is_admin ?? 0)
+    ) {
+      throw new StoreException(
+        403,
+        "Only a group admin can remove another family member."
+      );
+    }
+
+    const playedMatches = await queryOne(
+      db,
+      "SELECT COUNT(*) as cnt FROM matches WHERE group_id = ? AND (team_a_ids LIKE ? OR team_b_ids LIKE ?)",
+      [groupId, `%${playerId}%`, `%${playerId}%`]
+    );
+    if (Number(playedMatches?.cnt ?? 0) > 0) {
+      throw new StoreException(
+        409,
+        "Cannot delete a player who already has recorded match history."
+      );
+    }
+
+    await db.execute({
+      sql: "DELETE FROM players WHERE id = ? AND group_id = ?",
+      args: [playerId, groupId],
+    });
+  },
+
+  async castVote({
+    groupId,
+    playerId,
+    cookiePlayerId,
+    status,
+    preferredTime,
+    bringingShuttles,
+    note,
+  }) {
+    const db = await getDb();
+    const group = await resolveLibsqlGroup(groupId, null);
+    if (!group) throw new StoreException(404, "Family group not found");
+
+    const playerRow = await queryOne(
+      db,
+      "SELECT id, pin_hash FROM players WHERE id = ? AND group_id = ?",
+      [playerId, group.id]
+    );
+    if (!playerRow) throw new StoreException(404, "Player not found in group");
+    if (playerRow.pin_hash && cookiePlayerId !== playerId) {
+      throw new StoreException(
+        403,
+        "This player is PIN-protected. Switch to their profile with their PIN first."
+      );
+    }
+
+    const poll = await ensureTodayPoll(db, group);
+    const now = new Date().toISOString();
+    const existing = await queryOne(
+      db,
+      "SELECT id FROM poll_votes WHERE poll_id = ? AND player_id = ?",
+      [poll.id, playerId]
+    );
+
+    if (existing) {
+      await db.execute({
+        sql: `UPDATE poll_votes
+         SET status = ?, preferred_time = ?, bringing_shuttles = ?, note = ?, updated_at = ?
+         WHERE id = ?`,
+        args: [
+          status,
+          preferredTime || poll.target_time,
+          bringingShuttles ? 1 : 0,
+          note.slice(0, 120),
+          now,
+          String(existing.id),
+        ],
+      });
+    } else {
+      await db.execute({
+        sql: `INSERT INTO poll_votes (
+          id, poll_id, player_id, status, preferred_time, bringing_shuttles, note, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          newId("vote"),
+          poll.id,
+          playerId,
+          status,
+          preferredTime || poll.target_time,
+          bringingShuttles ? 1 : 0,
+          note.slice(0, 120),
+          now,
+        ],
+      });
+    }
+
+    const inVotes = await queryAll(
+      db,
+      "SELECT preferred_time FROM poll_votes WHERE poll_id = ? AND status = 'in' AND preferred_time IS NOT NULL",
+      [poll.id]
+    );
+    if (inVotes.length > 0) {
+      const tally = new Map<string, number>();
+      for (const v of inVotes) {
+        const slot = String(v.preferred_time);
+        tally.set(slot, (tally.get(slot) || 0) + 1);
+      }
+      const topSlot = Array.from(tally.entries()).sort((a, b) => b[1] - a[1])[0]?.[0];
+      if (topSlot) {
+        await db.execute({
+          sql: "UPDATE polls SET target_time = ? WHERE id = ?",
+          args: [topSlot, poll.id],
+        });
+      }
+    }
+
+    const voteRow = await queryOne(
+      db,
+      "SELECT * FROM poll_votes WHERE poll_id = ? AND player_id = ?",
+      [poll.id, playerId]
+    );
+    return mapVote(voteRow!);
+  },
+
+  async updatePoll(groupId, input) {
+    const db = await getDb();
+    const group = await resolveLibsqlGroup(groupId, null);
+    if (!group) throw new StoreException(404, "Family group not found");
+
+    const poll = await ensureTodayPoll(db, group);
+    const nextOptions = [...poll.time_options];
+    if (input.addTimeOption) {
+      const slot = input.addTimeOption.trim();
+      if (/^\d{2}:\d{2}$/.test(slot) && !nextOptions.includes(slot)) {
+        nextOptions.push(slot);
+        nextOptions.sort();
+      }
+    }
+
+    await db.execute({
+      sql: `UPDATE polls SET
+        title = ?, target_time = ?, time_options = ?, courts_available = ?,
+        status = ?, reminder_note = ?
+       WHERE id = ?`,
+      args: [
+        (input.title ?? poll.title).trim(),
+        input.targetTime ?? poll.target_time,
+        JSON.stringify(nextOptions),
+        Math.max(
+          1,
+          Math.min(2, Number(input.courtsAvailable ?? poll.courts_available))
+        ),
+        input.status && ["open", "locked", "completed"].includes(input.status)
+          ? input.status
+          : poll.status,
+        (input.reminderNote ?? poll.reminder_note).slice(0, 140),
+        poll.id,
+      ],
+    });
+  },
+
+  async getCalendarInfo(groupId) {
+    const db = await getDb();
+    const group = await resolveLibsqlGroup(groupId, null);
+    if (!group) return null;
+
+    const poll = await ensureTodayPoll(db, group);
+    const inRows = await queryAll(
+      db,
+      `SELECT p.name FROM poll_votes pv
+       JOIN players p ON p.id = pv.player_id
+       WHERE pv.poll_id = ? AND pv.status = 'in'`,
+      [poll.id]
+    );
+    return {
+      groupName: group.name,
+      pollId: poll.id,
+      pollDate: poll.poll_date,
+      targetTime: poll.target_time,
+      reminderNote: poll.reminder_note,
+      inNames: inRows.map((r) => String(r.name)),
+    };
+  },
+
+  async createGeneratedMatches({
+    groupId,
+    presentPlayerIds,
+    courtsAvailable,
+    format,
+    targetPoints,
+    winByTwo,
+    startImmediately,
+  }) {
+    const db = await getDb();
+    const group = await resolveLibsqlGroup(groupId, null);
+    if (!group) throw new StoreException(404, "Family group not found");
+
+    const today = getTodayDate();
+    const [allPlayerRows, todayRows] = await Promise.all([
+      queryAll(db, "SELECT * FROM players WHERE group_id = ?", [group.id]),
+      queryAll(
+        db,
+        "SELECT * FROM matches WHERE group_id = ? AND match_date = ?",
+        [group.id, today]
+      ),
+    ]);
+
+    const players = allPlayerRows.map(mapPlayer);
+    const presentPlayers = players.filter((p) => presentPlayerIds.includes(p.id));
+    const todayMatches = todayRows.map(mapMatch);
+
+    const busyIds = new Set<string>();
+    const busyCourts = new Set<number>();
+    for (const m of todayMatches) {
+      if (m.status === "live") {
+        busyCourts.add(m.court_number);
+        m.team_a_ids.forEach((id) => busyIds.add(id));
+        m.team_b_ids.forEach((id) => busyIds.add(id));
+      }
+    }
+
+    const plan = generateNextMatches({
+      presentPlayers,
+      todayMatches,
+      courtsAvailable: Math.max(
+        1,
+        Math.min(2, Number(courtsAvailable ?? group.default_courts))
+      ),
+      format,
+      busyPlayerIds: busyIds,
+    });
+
+    const pts = [11, 15, 21].includes(Number(targetPoints))
+      ? Number(targetPoints)
+      : group.default_target_points;
+    const now = new Date().toISOString();
+    const createdMatches: Match[] = [];
+
+    for (const c of plan.courts) {
+      if (busyCourts.has(c.courtNumber)) continue;
+      const id = newId("m");
+      const status = startImmediately ? "live" : "queued";
+      await db.execute({
+        sql: `INSERT INTO matches (
+          id, group_id, match_date, court_number, mode, format_label, target_points,
+          win_by_two, team_a_ids, team_b_ids, score_a, score_b, score_history,
+          rating_changes, status, winner, started_at, completed_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '[]', '[]', ?, NULL, ?, NULL, ?)`,
+        args: [
+          id,
+          group.id,
+          today,
+          c.courtNumber,
+          c.mode,
+          format,
+          pts,
+          winByTwo ? 1 : 0,
+          JSON.stringify(c.teamAIds),
+          JSON.stringify(c.teamBIds),
+          status,
+          status === "live" ? now : null,
+          now,
+        ],
+      });
+      const row = await queryOne(db, "SELECT * FROM matches WHERE id = ?", [id]);
+      createdMatches.push(mapMatch(row!));
+    }
+
+    if (createdMatches.length === 0) {
+      throw new StoreException(
+        400,
+        "All selected courts already have a live match or not enough idle players are on the bench."
+      );
+    }
+
+    return { matches: createdMatches, benchPlayerIds: plan.benchPlayerIds };
+  },
+
+  async createManualMatch({
+    groupId,
+    teamAIds,
+    teamBIds,
+    courtNumber,
+    targetPoints,
+    winByTwo,
+  }) {
+    const db = await getDb();
+    const group = await resolveLibsqlGroup(groupId, null);
+    if (!group) throw new StoreException(404, "Family group not found");
+
+    const id = newId("m");
+    const now = new Date().toISOString();
+    const today = getTodayDate();
+    const pts = [11, 15, 21].includes(Number(targetPoints))
+      ? Number(targetPoints)
+      : group.default_target_points;
+
+    await db.execute({
+      sql: `INSERT INTO matches (
+        id, group_id, match_date, court_number, mode, format_label, target_points,
+        win_by_two, team_a_ids, team_b_ids, score_a, score_b, score_history,
+        rating_changes, status, winner, started_at, completed_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, 'Manual', ?, ?, ?, ?, 0, 0, '[]', '[]', 'live', NULL, ?, NULL, ?)`,
+      args: [
+        id,
+        group.id,
+        today,
+        Math.max(1, Math.min(2, courtNumber)),
+        teamAIds.length === 1 ? "singles" : "doubles",
+        pts,
+        winByTwo ? 1 : 0,
+        JSON.stringify(teamAIds),
+        JSON.stringify(teamBIds),
+        now,
+        now,
+      ],
+    });
+    const row = await queryOne(db, "SELECT * FROM matches WHERE id = ?", [id]);
+    return mapMatch(row!);
+  },
+
+  async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB }) {
+    const db = await getDb();
+    const group = await resolveLibsqlGroup(groupId, null);
+    if (!group) throw new StoreException(404, "Family group not found");
+
+    const row = await queryOne(
+      db,
+      "SELECT * FROM matches WHERE id = ? AND group_id = ?",
+      [matchId, group.id]
+    );
+    if (!row) throw new StoreException(404, "Match not found");
+
+    const match = mapMatch(row);
+    if (action === "delete") {
+      if (match.status === "completed") {
+        throw new StoreException(
+          400,
+          "Completed matches are locked in the rating history."
+        );
+      }
+      await db.execute({ sql: "DELETE FROM matches WHERE id = ?", args: [match.id] });
+      return { deleted: true };
+    }
+
+    if (action === "start") {
+      const now = new Date().toISOString();
+      await db.execute({
+        sql: "UPDATE matches SET status = 'live', started_at = COALESCE(started_at, ?) WHERE id = ?",
+        args: [now, match.id],
+      });
+      const updated = await queryOne(db, "SELECT * FROM matches WHERE id = ?", [
+        match.id,
+      ]);
+      return { match: mapMatch(updated!) };
+    }
+
+    if (match.status === "completed") {
+      throw new StoreException(400, "Match is already completed.");
+    }
+
+    let scoreA = match.score_a;
+    let scoreB = match.score_b;
+    const history = [...match.score_history];
+
+    if (action === "point_a") {
+      scoreA += 1;
+      history.push("A");
+    } else if (action === "point_b") {
+      scoreB += 1;
+      history.push("B");
+    } else if (action === "undo") {
+      const last = history.pop();
+      if (last === "A" && scoreA > 0) scoreA -= 1;
+      if (last === "B" && scoreB > 0) scoreB -= 1;
+    } else if (action === "set_final") {
+      scoreA = Math.max(0, Number(setA ?? scoreA));
+      scoreB = Math.max(0, Number(setB ?? scoreB));
+    } else {
+      throw new StoreException(400, "Unknown score action");
+    }
+
+    const winner = checkMatchWinner(
+      scoreA,
+      scoreB,
+      match.target_points,
+      match.win_by_two
+    );
+    if (action === "set_final" && !winner) {
+      throw new StoreException(
+        400,
+        `Score (${scoreA}-${scoreB}) has not reached the agreed target of ${match.target_points}. Unfinished games cannot affect ratings.`
+      );
+    }
+
+    const now = new Date().toISOString();
+    const nextStatus = winner ? "completed" : "live";
+    const completedAt = winner ? now : null;
+
+    const tx = await db.transaction("write");
+    let updatedMatch: Match;
+    try {
+      await tx.execute({
+        sql: `UPDATE matches SET
+          score_a = ?, score_b = ?, score_history = ?, status = ?,
+          winner = ?, started_at = COALESCE(started_at, ?), completed_at = ?
+         WHERE id = ?`,
+        args: [
+          scoreA,
+          scoreB,
+          JSON.stringify(history),
+          nextStatus,
+          winner,
+          now,
+          completedAt,
+          match.id,
+        ],
+      });
+
+      const updatedRow = await queryOne(
+        tx,
+        "SELECT * FROM matches WHERE id = ?",
+        [match.id]
+      );
+      updatedMatch = mapMatch(updatedRow!);
+
+      if (updatedMatch.status === "completed" && updatedMatch.winner) {
+        const existingLedger = await queryOne(
+          tx,
+          "SELECT COUNT(*) as cnt FROM points_ledger WHERE match_id = ?",
+          [match.id]
+        );
+        if (Number(existingLedger?.cnt ?? 0) === 0) {
+          const [playerRows, attRows] = await Promise.all([
+            queryAll(tx, "SELECT * FROM players WHERE group_id = ?", [
+              group.id,
+            ]),
+            queryAll(
+              tx,
+              "SELECT DISTINCT player_id FROM points_ledger WHERE group_id = ? AND ledger_date = ? AND reason = 'attendance'",
+              [group.id, updatedMatch.match_date]
+            ),
+          ]);
+          const playersMap = new Map(
+            playerRows.map((r) => {
+              const p = mapPlayer(r);
+              return [p.id, p];
+            })
+          );
+          const attendedTodayIds = new Set(
+            attRows.map((r) => String(r.player_id))
+          );
+
+          const rewards = computeMatchRewards({
+            group,
+            match: updatedMatch,
+            playersMap,
+            attendedTodayIds,
+            nowIso: now,
+          });
+
+          for (const item of rewards.ledgerItems) {
+            await tx.execute({
+              sql: `INSERT INTO points_ledger (
+                id, group_id, player_id, match_id, ledger_date, reason, points, description, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              args: [
+                newId("led"),
+                item.group_id,
+                item.player_id,
+                item.match_id,
+                item.ledger_date,
+                item.reason,
+                item.points,
+                item.description,
+                item.created_at,
+              ],
+            });
+          }
+
+          const col =
+            updatedMatch.mode === "singles"
+              ? "singles_rating"
+              : "doubles_rating";
+          for (const rc of rewards.ratingChanges) {
+            await tx.execute({
+              sql: `UPDATE players SET ${col} = ? WHERE id = ?`,
+              args: [rc.after, rc.playerId],
+            });
+          }
+
+          await tx.execute({
+            sql: "UPDATE matches SET rating_changes = ? WHERE id = ?",
+            args: [JSON.stringify(rewards.ratingChanges), updatedMatch.id],
+          });
+          updatedMatch.rating_changes = rewards.ratingChanges;
+        }
+      }
+
+      await tx.commit();
+    } catch (err) {
+      await tx.rollback();
+      throw err;
+    } finally {
+      tx.close();
+    }
+
+    return { match: updatedMatch };
+  },
+
+  async createExpense({ groupId, title, amount, paidByPlayerId, splitPlayerIds }) {
+    const db = await getDb();
+    const id = newId("exp");
+    const now = new Date().toISOString();
+    const today = getTodayDate();
+
+    await db.execute({
+      sql: `INSERT INTO expenses (
+        id, group_id, expense_date, title, amount, paid_by_player_id, split_player_ids, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        id,
+        groupId,
+        today,
+        title,
+        Math.round(amount * 100) / 100,
+        paidByPlayerId,
+        JSON.stringify(splitPlayerIds),
+        now,
+      ],
+    });
+    const row = await queryOne(db, "SELECT * FROM expenses WHERE id = ?", [id]);
+    return mapExpense(row!);
+  },
+
+  async deleteExpense(groupId, expenseId) {
+    const db = await getDb();
+    await db.execute({
+      sql: "DELETE FROM expenses WHERE id = ? AND group_id = ?",
+      args: [expenseId, groupId],
+    });
+  },
+};

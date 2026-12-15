@@ -1,13 +1,10 @@
-import { getDb, queryOne } from "@/lib/db";
+import { getStore } from "@/lib/store";
 
 export async function GET() {
   try {
-    const db = await getDb();
-    const row = await queryOne(db, "SELECT COUNT(*) as cnt FROM groups");
+    const status = await getStore().getHealth();
     return Response.json({
-      ok: true,
-      mode: process.env.TURSO_DATABASE_URL ? "turso" : "local-file",
-      groups: Number(row?.cnt ?? 0),
+      ...status,
       timestamp: new Date().toISOString(),
     });
   } catch (err) {

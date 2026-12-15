@@ -1,39 +1,32 @@
-# 🚀 SmashFam — GitHub → Vercel Auto-Updating PWA Setup ($0/month)
+# 🚀 SmashFam — Free Firebase Firestore + Vercel Auto-Updating PWA
 
-Every time you push an update to GitHub, **Vercel automatically deploys it**, and your family's installed **PWA** updates automatically—**no re-sharing APKs ever needed**, and it works on both **Android** and **iPhone**!
-
----
-
-## Step 1: Create a Free Cloud SQLite Database (Turso)
-1. Go to [turso.tech](https://turso.tech) and sign up (free Starter plan, no credit card).
-2. Create a database named `smashfam`.
-3. Copy:
-   - `TURSO_DATABASE_URL` (e.g. `libsql://smashfam-yourname.turso.io`)
-   - `TURSO_AUTH_TOKEN` (from **Create Token**)
+Your Mac can stay completely off, every `git push` updates everyone's phone automatically, and both **Firebase Spark (Firestore)** and **Vercel Hobby** are **$0/month**!
 
 ---
 
-## Step 2: Push to GitHub & Deploy to Vercel (Free)
-1. Push this repository to GitHub:
-   ```bash
-   git add .
-   git commit -m "SmashFam Badminton PWA"
-   git branch -M main
-   git remote add origin https://github.com/<your-username>/<your-repo>.git
-   git push -u origin main
+## Step 1: Create a Free Firebase Firestore Database
+1. Go to [console.firebase.google.com](https://console.firebase.google.com) → **Create a project** (free Spark plan, no credit card).
+2. In the left menu, click **Build → Firestore Database → Create database** → choose **Production mode** → pick your nearest region → **Enable**.
+3. Go to **Project Settings (⚙️) → Service accounts → Generate new private key** and download the `.json` file.
+
+---
+
+## Step 2: Publish Free on Vercel (from GitHub)
+1. Go to [vercel.com/new](https://vercel.com/new) and import `hemanthkumardm/badminton`.
+2. Under **Environment Variables**, add **one** variable:
+   - **Name:** `FIREBASE_SERVICE_ACCOUNT_JSON`
+   - **Value:** Paste the entire contents of your downloaded Firebase service-account `.json` file.
+3. Click **Deploy**.
+4. Verify `https://<your-vercel-url>/api/health` returns:
+   ```json
+   { "ok": true, "mode": "firebase-firestore", "groups": 1 }
    ```
-2. Go to [vercel.com/new](https://vercel.com/new), import your GitHub repository, and add the two Environment Variables:
-   - `TURSO_DATABASE_URL`
-   - `TURSO_AUTH_TOKEN`
-3. Click **Deploy**. You'll get a permanent HTTPS link like `https://smashfam.vercel.app`.
 
 ---
 
-## Step 3: Family Installs It Once (Auto-Updates Forever)
-Share `https://smashfam.vercel.app/join/FAMILY` in your family WhatsApp group:
-- **Android:** Tap the **"Install"** banner inside the app (or Chrome `⋮ → Install app`).
+## Step 3: Share the Auto-Updating PWA Link
+Send `https://<your-vercel-url>/join/FAMILY` in your family WhatsApp group:
+- **Android:** Tap the **Install** button inside the app (or Chrome `⋮ → Install app`).
 - **iPhone:** Tap **Share → Add to Home Screen**.
 
-From then on, whenever you run `git push`, everyone gets the newest version automatically!
-
-*(Optional: If anyone still wants an Android `.apk` that loads your live PWA and auto-updates from Vercel, run `CAPACITOR_SERVER_URL="https://smashfam.vercel.app" npm run apk:debug` once.)*
+Every future `git push` to `main` automatically deploys to Vercel and updates everyone's installed PWA!
