@@ -139,10 +139,10 @@ export function LeaderboardTab({ state, notify }: Props) {
 
             const wl =
               view === "doubles"
-                ? `${entry.doublesWins}W-${entry.doublesLosses}L`
+                ? `${entry.doublesWins} Won · ${entry.doublesLosses} Lost`
                 : view === "singles"
-                ? `${entry.singlesWins}W-${entry.singlesLosses}L`
-                : `${entry.wins}W-${entry.losses}L`;
+                ? `${entry.singlesWins} Won · ${entry.singlesLosses} Lost`
+                : `${entry.wins} Won · ${entry.losses} Lost`;
 
             return (
               <div
@@ -178,16 +178,20 @@ export function LeaderboardTab({ state, notify }: Props) {
                         </span>
                       ))}
                     </div>
-                    <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
+                    <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
                       <span>{wl}</span>
                       <span>·</span>
                       <span>
-                        +/- {entry.pointDiff >= 0 ? `+${entry.pointDiff}` : entry.pointDiff}
+                        Score diff:{" "}
+                        <strong className="text-slate-300 font-medium">
+                          {entry.pointDiff >= 0 ? `+${entry.pointDiff}` : entry.pointDiff}
+                        </strong>
                       </span>
                       <span>·</span>
-                      <span className="font-mono">
-                        D {entry.player.doubles_rating.toFixed(2)} / S{" "}
-                        {entry.player.singles_rating.toFixed(2)}
+                      <span>
+                        Doubles <strong className="text-slate-200">{entry.player.doubles_rating.toFixed(2)}</strong>
+                        {" · "}
+                        Singles <strong className="text-slate-200">{entry.player.singles_rating.toFixed(2)}</strong>
                       </span>
                     </div>
                   </div>
@@ -262,27 +266,27 @@ export function LeaderboardTab({ state, notify }: Props) {
         </div>
       )}
 
-      {/* Rating Protocol Explainer */}
-      <div className="rounded-3xl bg-slate-900/70 border border-slate-800 p-4 space-y-2 text-xs text-slate-300">
+      {/* Friendly Rating & Points Guide */}
+      <div className="rounded-3xl bg-slate-900/70 border border-slate-800 p-4 space-y-2.5 text-xs text-slate-300">
         <div className="font-bold text-emerald-300 flex items-center gap-1.5">
           <Info className="w-4 h-4" />
-          0.00–5.00 Rating Protocol Active (K = {group.rating_k_factor.toFixed(2)})
+          How Family Ratings &amp; Points Work
         </div>
-        <ul className="space-y-1 text-[11px] text-slate-400 list-disc pl-4">
+        <ul className="space-y-1.5 text-xs text-slate-300/90 leading-relaxed list-disc pl-4">
           <li>
-            Every player starts at <strong className="text-slate-200">0.00</strong> and
-            stays clamped between <strong className="text-slate-200">0.00 and 5.00</strong>.
+            <strong className="text-white">Everyone starts at 0.00</strong> and ratings grow up to <strong className="text-white">5.00</strong> as you finish matches.
           </li>
           <li>
-            <strong className="text-slate-200">Singles</strong> and{" "}
-            <strong className="text-slate-200">Doubles</strong> ratings are tracked separately.
+            <strong className="text-white">Doubles &amp; Singles are separate</strong> so 1-on-1 games don&apos;t mix with team games.
           </li>
           <li>
-            After each completed match: R&apos; = clamp(0, 5, R + {group.rating_k_factor.toFixed(2)} × (S − E)), where E = 1 / (1 + 10^((R_opp − R)/1.5)).
+            Beat an equal player for <strong className="text-emerald-300">+0.15</strong>. Pull off an upset against a higher-rated player to gain up to <strong className="text-emerald-300">+0.30</strong>!
           </li>
           <li>
-            Even match win: <strong className="text-emerald-300">+0.15</strong> · Max single-match swing:{" "}
-            <strong className="text-emerald-300">±0.30</strong>. Unfinished/cancelled matches never change ratings.
+            <strong className="text-white">Only finished matches count</strong> — warm-ups or cancelled games never change ratings.
+          </li>
+          <li>
+            <strong className="text-white">Points Cup:</strong> Win (+{group.win_points}), Close match within {group.close_loss_margin} pts (+{group.close_loss_points}), Playing today (+{group.attendance_points}), Upset win (+{group.upset_bonus}).
           </li>
         </ul>
       </div>
