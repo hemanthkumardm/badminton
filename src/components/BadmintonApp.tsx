@@ -17,7 +17,7 @@ import {
   UserCircle2,
   X,
 } from "lucide-react";
-import type { DashboardState, Group } from "@/lib/types";
+import type { DashboardState, Group, StandaloneHubState } from "@/lib/types";
 import { ClubTab } from "./ClubTab";
 import { CourtTab } from "./CourtTab";
 import { GameLobbyScreen } from "./GameLobbyScreen";
@@ -35,8 +35,10 @@ interface BeforeInstallPromptEvent extends Event {
 
 export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
   const [state, setState] = useState<DashboardState | null>(null);
+  const [hubOnlyState, setHubOnlyState] = useState<StandaloneHubState | null>(null);
   const [needsGroup, setNeedsGroup] = useState(false);
   const [showGameLobby, setShowGameLobby] = useState(false);
+  const [lobbyTab, setLobbyTab] = useState<"play" | "hub">("play");
   const [createdGroup, setCreatedGroup] = useState<Group | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabId>("poll");
@@ -65,14 +67,22 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
         setErrorMsg(d.error || "Could not load game.");
         return;
       }
-      const data = (await res.json()) as DashboardState & { needsGroup?: boolean };
+      const data = (await res.json()) as DashboardState & Partial<StandaloneHubState>;
       if (data.needsGroup) {
         setNeedsGroup(true);
+        setHubOnlyState({
+          needsGroup: true,
+          currentPlayer: data.currentPlayer ?? null,
+          summary: data.summary ?? null,
+          friends: data.friends ?? [],
+          notifications: data.notifications ?? [],
+        });
         setState(null);
         setErrorMsg(null);
         return;
       }
       setNeedsGroup(false);
+      setHubOnlyState(null);
       setState(data);
       setErrorMsg(null);
       if (!data.currentPlayer && (inviteCode || data.players.length === 0)) {
@@ -98,15 +108,23 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
           if (active) setErrorMsg(d.error || "Could not load club group.");
           return;
         }
-        const data = (await res.json()) as DashboardState & { needsGroup?: boolean };
+        const data = (await res.json()) as DashboardState & Partial<StandaloneHubState>;
         if (!active) return;
         if (data.needsGroup) {
           setNeedsGroup(true);
+          setHubOnlyState({
+            needsGroup: true,
+            currentPlayer: data.currentPlayer ?? null,
+            summary: data.summary ?? null,
+            friends: data.friends ?? [],
+            notifications: data.notifications ?? [],
+          });
           setState(null);
           setErrorMsg(null);
           return;
         }
         setNeedsGroup(false);
+        setHubOnlyState(null);
         setState(data);
         setErrorMsg(null);
         if (!data.currentPlayer && (inviteCode || data.players.length === 0)) {
@@ -170,22 +188,163 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
   }
 
   if (needsGroup || showGameLobby) {
+    const standalonePlayer = hubOnlyState?.currentPlayer ?? state?.currentPlayer ?? null;
+    const standaloneNotifs = hubOnlyState?.notifications ?? state?.notifications ?? [];
+    const unreadStandalone = standaloneNotifs.filter((n) => n.status === "unread").length;
+
     return (
-      <GameLobbyScreen
-        canCancel={Boolean(state) && showGameLobby}
-        onCancel={() => setShowGameLobby(false)}
-        onJoined={async () => {
-          setShowGameLobby(false);
-          setNeedsGroup(false);
-          await fetchState();
-        }}
-        onHosted={async (newGroup) => {
-          setShowGameLobby(false);
-          setNeedsGroup(false);
-          setCreatedGroup(newGroup);
-          await fetchState();
-        }}
-      />
+      <div className="min-h-screen flex flex-col court-grid pb-24">
+        <header className="sticky top-0 z-30 backdrop-blur-md bg-[#090f1a]/85 border-b border-slate-800/90">
+          <div className="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-emerald-500 to-lime-400 flex items-center justify-center text-lg shadow-md shadow-emerald-500/20 shrink-0">
+                🏸
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-sm font-extrabold text-white truncate">
+                  SmashClub Badminton
+                </h1>
+                <p className="text-[11px] text-slate-400 truncate">
+                  {state ? `Switching from ${state.group.name}` : "Join a game or open your Player Hub"}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() => setLobbyTab("hub")}
+                title="Notifications & Invites"
+                className="relative p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadStandalone > 0 && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                )}
+              </button>
+              <button
+                onClick={() => fetchState()}
+                title="Refresh"
+                className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setLobbyTab("hub")}
+                className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                  standalonePlayer
+                    ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200"
+                    : "bg-sky-500/15 border-sky-400/40 text-sky-200"
+                }`}
+              >
+                {standalonePlayer ? (
+                  <>
+                    <span>{standalonePlayer.avatar}</span>
+                    <span className="max-w-[90px] truncate">{standalonePlayer.name}</span>
+                  </>
+                ) : (
+                  <>
+                    <UserCircle2 className="w-3.5 h-3.5" />
+                    <span>My Hub</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-2xl w-full mx-auto px-4 py-4">
+          {lobbyTab === "hub" ? (
+            <PlayerHubTab
+              group={null}
+              currentPlayer={standalonePlayer}
+              players={[]}
+              matches={[]}
+              leaderboard={[]}
+              friends={hubOnlyState?.friends ?? state?.friends ?? []}
+              notifications={standaloneNotifs}
+              standaloneSummary={hubOnlyState?.summary ?? null}
+              onOpenGameLobby={() => setLobbyTab("play")}
+              onRefresh={() => fetchState()}
+              onSwitchGroupByCode={async (code) => {
+                const res = await fetch(
+                  `/api/state?code=${encodeURIComponent(code)}`,
+                  { cache: "no-store" }
+                );
+                if (res.ok) {
+                  const next = (await res.json()) as DashboardState;
+                  setState(next);
+                  setNeedsGroup(false);
+                  setShowGameLobby(false);
+                  setActiveTab("poll");
+                }
+              }}
+              showToast={notify}
+            />
+          ) : (
+            <GameLobbyScreen
+              embedded
+              defaultHostName={standalonePlayer?.name}
+              defaultHostAvatar={standalonePlayer?.avatar}
+              canCancel={Boolean(state) && showGameLobby}
+              onCancel={() => setShowGameLobby(false)}
+              onOpenMyHub={() => setLobbyTab("hub")}
+              onJoined={async () => {
+                setShowGameLobby(false);
+                setNeedsGroup(false);
+                setLobbyTab("play");
+                await fetchState();
+              }}
+              onHosted={async (newGroup) => {
+                setShowGameLobby(false);
+                setNeedsGroup(false);
+                setLobbyTab("play");
+                setCreatedGroup(newGroup);
+                await fetchState();
+              }}
+            />
+          )}
+        </main>
+
+        {toast && (
+          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-emerald-500 text-slate-950 font-bold text-xs shadow-xl whitespace-nowrap">
+            {toast}
+          </div>
+        )}
+
+        <nav className="fixed bottom-0 inset-x-0 z-30 backdrop-blur-md bg-[#090f1a]/95 border-t border-slate-800">
+          <div className="max-w-2xl mx-auto grid grid-cols-2 gap-2 px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setLobbyTab("play")}
+              className={`py-2 rounded-2xl flex flex-col items-center gap-0.5 text-[11px] font-bold transition cursor-pointer ${
+                lobbyTab === "play"
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <KeyRound className="w-5 h-5" />
+              <span>Join / Host Game</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLobbyTab("hub")}
+              className={`relative py-2 rounded-2xl flex flex-col items-center gap-0.5 text-[11px] font-bold transition cursor-pointer ${
+                lobbyTab === "hub"
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <UserCircle2 className="w-5 h-5" />
+              <span>My Hub</span>
+              {unreadStandalone > 0 && (
+                <span className="absolute top-1.5 right-1/3 px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-black leading-tight">
+                  {unreadStandalone}
+                </span>
+              )}
+            </button>
+          </div>
+        </nav>
+      </div>
     );
   }
 
@@ -360,8 +519,18 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
         )}
         {activeTab === "hub" && (
           <PlayerHubTab
-            state={state}
+            group={state.group}
+            currentPlayer={state.currentPlayer}
+            players={state.players}
+            matches={state.matches}
+            leaderboard={state.leaderboard}
+            friends={state.friends}
+            notifications={state.notifications}
             onOpenAuth={() => setAuthModalOpen(true)}
+            onOpenGameLobby={() => {
+              setShowGameLobby(true);
+              setLobbyTab("play");
+            }}
             onRefresh={() => fetchState()}
             onSwitchGroupByCode={async (code) => {
               const res = await fetch(

@@ -22,7 +22,13 @@ import { generateNextMatches } from "./rotation";
 import { checkMatchWinner, computeMatchRewards } from "./rules";
 import { getDashboardState as getLibsqlDashboardState, resolveGroup as resolveLibsqlGroup } from "./state";
 import { StoreException, type BadmintonStore } from "./store-types";
-import type { FriendSummary, Match, PlayerNotification } from "./types";
+import type {
+  FriendSummary,
+  Match,
+  Player,
+  PlayerNotification,
+  StandaloneHubState,
+} from "./types";
 
 function formatReadableTimeSql(hhmm: string): string {
   const parts = hhmm.split(":");
@@ -38,15 +44,32 @@ async function generateUniquePlayerCodeSql(): Promise<string> {
   const db = await getDb();
   let code = generateSixCharCode();
   for (let i = 0; i < 8; i++) {
-    const exists = await queryOne(
-      db,
-      "SELECT 1 FROM players WHERE UPPER(player_code) = ?",
-      [code]
-    );
-    if (!exists) return code;
+    const [inPlayers, inStandalone] = await Promise.all([
+      queryOne(db, "SELECT 1 FROM players WHERE UPPER(player_code) = ?", [code]),
+      queryOne(db, "SELECT 1 FROM standalone_players WHERE UPPER(player_code) = ?", [code]),
+    ]);
+    if (!inPlayers && !inStandalone) return code;
     code = generateSixCharCode();
   }
   return code;
+}
+
+function mapStandaloneRow(row: Record<string, unknown>): Player {
+  return {
+    id: String(row.id),
+    group_id: String(row.home_group_id || ""),
+    player_code: String(row.player_code || ""),
+    name: String(row.name),
+    avatar: String(row.avatar || "🏸"),
+    skill_tier: Number(row.skill_tier ?? 2),
+    singles_rating: Number(row.singles_rating ?? 0),
+    doubles_rating: Number(row.doubles_rating ?? 0),
+    has_pin: Boolean(row.pin_hash),
+    is_admin: false,
+    is_guest: false,
+    claimed: true,
+    created_at: String(row.created_at),
+  };
 }
 
 async function buildFriendSummarySql(
@@ -57,7 +80,33 @@ async function buildFriendSummarySql(
   const pRow = await queryOne(db, "SELECT * FROM players WHERE id = ?", [
     friendPlayerId,
   ]);
-  if (!pRow) return null;
+  if (!pRow) {
+    const sRow = await queryOne(
+      db,
+      "SELECT * FROM standalone_players WHERE id = ?",
+      [friendPlayerId]
+    );
+    if (!sRow) return null;
+    const sp = mapStandaloneRow(sRow);
+    return {
+      player_id: sp.id,
+      player_code: sp.player_code,
+      group_id: "",
+      group_name: "Independent Player",
+      name: sp.name,
+      avatar: sp.avatar,
+      singles_rating: sp.singles_rating,
+      doubles_rating: sp.doubles_rating,
+      matches_played: 0,
+      wins: 0,
+      losses: 0,
+      win_rate: 0,
+      current_streak: 0,
+      best_streak: 0,
+      added_at: addedAt,
+      recent_matches: [],
+    };
+  }
   const friendPlayer = mapPlayer(pRow);
 
   const [gRow, grpPlayersRows, matchRows, ledgerRows] = await Promise.all([
@@ -188,20 +237,56 @@ export const libsqlStore: BadmintonStore = {
       ],
     });
 
-    const playerId = newId("plr");
-    const playerCode = await generateUniquePlayerCodeSql();
+    const preferredId = input.existingPlayerId?.trim() || null;
+    let standaloneRow: Record<string, unknown> | undefined;
+    if (preferredId) {
+      standaloneRow = await queryOne(
+        db,
+        "SELECT * FROM standalone_players WHERE id = ?",
+        [preferredId]
+      );
+    }
+    const existingInPlayers = preferredId
+      ? await queryOne(db, "SELECT id FROM players WHERE id = ?", [preferredId])
+      : undefined;
+    const playerId = preferredId && !existingInPlayers ? preferredId : newId("plr");
+    const playerCode =
+      standaloneRow && !existingInPlayers
+        ? String(standaloneRow.player_code)
+        : await generateUniquePlayerCodeSql();
+    const pinHash = hashPin(input.adminPin);
     await db.execute({
       sql: `INSERT INTO players (
         id, group_id, player_code, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, is_admin, is_guest, claimed, created_at
-      ) VALUES (?, ?, ?, ?, ?, 2, 0.0, 0.0, ?, 1, 0, 1, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 1, ?)`,
       args: [
         playerId,
         groupId,
         playerCode,
         input.adminName,
         input.adminAvatar || "⚡",
-        hashPin(input.adminPin),
-        now,
+        standaloneRow ? Number(standaloneRow.skill_tier ?? 2) : 2,
+        standaloneRow ? Number(standaloneRow.singles_rating ?? 0) : 0.0,
+        standaloneRow ? Number(standaloneRow.doubles_rating ?? 0) : 0.0,
+        pinHash,
+        standaloneRow ? String(standaloneRow.created_at || now) : now,
+      ],
+    });
+    await db.execute({
+      sql: `INSERT OR REPLACE INTO standalone_players (
+        id, player_code, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, home_group_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        playerId,
+        playerCode,
+        input.adminName,
+        input.adminAvatar || "⚡",
+        standaloneRow ? Number(standaloneRow.skill_tier ?? 2) : 2,
+        standaloneRow ? Number(standaloneRow.singles_rating ?? 0) : 0.0,
+        standaloneRow ? Number(standaloneRow.doubles_rating ?? 0) : 0.0,
+        pinHash,
+        groupId,
+        standaloneRow ? String(standaloneRow.created_at || now) : now,
       ],
     });
 
@@ -308,6 +393,7 @@ export const libsqlStore: BadmintonStore = {
     const id = newId("plr");
     const now = new Date().toISOString();
     const playerCode = await generateUniquePlayerCodeSql();
+    const pinHash = pin ? hashPin(pin) : null;
     await db.execute({
       sql: `INSERT INTO players (
         id, group_id, player_code, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, is_admin, is_guest, claimed, created_at
@@ -319,12 +405,20 @@ export const libsqlStore: BadmintonStore = {
         name,
         avatar,
         skillTier,
-        pin ? hashPin(pin) : null,
+        pinHash,
         isGuest ? 1 : 0,
         isGuest ? 0 : 1,
         now,
       ],
     });
+    if (!isGuest && pinHash) {
+      await db.execute({
+        sql: `INSERT OR REPLACE INTO standalone_players (
+          id, player_code, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, home_group_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, 0.0, 0.0, ?, ?, ?)`,
+        args: [id, playerCode, name, avatar, skillTier, pinHash, groupId, now],
+      });
+    }
     const created = await queryOne(db, "SELECT * FROM players WHERE id = ?", [
       id,
     ]);
@@ -850,6 +944,10 @@ export const libsqlStore: BadmintonStore = {
               sql: `UPDATE players SET ${col} = ? WHERE id = ?`,
               args: [rc.after, rc.playerId],
             });
+            await tx.execute({
+              sql: `UPDATE standalone_players SET ${col} = ? WHERE id = ?`,
+              args: [rc.after, rc.playerId],
+            });
           }
 
           await tx.execute({
@@ -911,41 +1009,63 @@ export const libsqlStore: BadmintonStore = {
       throw new StoreException(400, "Enter a valid 6-character Player ID.");
     }
 
-    const [ownerRow, ownerGroupRow, friendRow] = await Promise.all([
-      queryOne(db, "SELECT * FROM players WHERE id = ? AND group_id = ?", [
-        ownerPlayerId,
-        ownerGroupId,
-      ]),
-      queryOne(db, "SELECT * FROM groups WHERE id = ?", [ownerGroupId]),
+    const [friendPlayerRow, friendStandaloneRow] = await Promise.all([
       queryOne(db, "SELECT * FROM players WHERE UPPER(player_code) = ?", [code]),
+      queryOne(db, "SELECT * FROM standalone_players WHERE UPPER(player_code) = ?", [code]),
     ]);
+    const friendData = friendPlayerRow
+      ? mapPlayer(friendPlayerRow)
+      : friendStandaloneRow
+      ? mapStandaloneRow(friendStandaloneRow)
+      : null;
 
-    if (!ownerRow || !ownerGroupRow) {
-      throw new StoreException(404, "Sign in with your player profile first.");
-    }
-    if (!friendRow) {
+    if (!friendData) {
       throw new StoreException(
         404,
-        `No player found with Player ID "${code}". Ask them to open SmashClub so their ID activates.`
+        `No player found with Player ID "${code}". Ask them to create a profile on SmashClub first.`
       );
     }
 
-    const owner = mapPlayer(ownerRow);
-    const friend = mapPlayer(friendRow);
-    if (friend.id === owner.id) {
+    let owner: Player | null = null;
+    let ownerGroupRow: Record<string, unknown> | undefined;
+    if (ownerGroupId) {
+      const [ownerRow, gRow] = await Promise.all([
+        queryOne(db, "SELECT * FROM players WHERE id = ? AND group_id = ?", [
+          ownerPlayerId,
+          ownerGroupId,
+        ]),
+        queryOne(db, "SELECT * FROM groups WHERE id = ?", [ownerGroupId]),
+      ]);
+      if (ownerRow) owner = mapPlayer(ownerRow);
+      ownerGroupRow = gRow;
+    }
+    if (!owner) {
+      const sRow = await queryOne(
+        db,
+        "SELECT * FROM standalone_players WHERE id = ?",
+        [ownerPlayerId]
+      );
+      if (sRow) owner = mapStandaloneRow(sRow);
+    }
+
+    if (!owner) {
+      throw new StoreException(404, "Sign in with your player profile first.");
+    }
+
+    if (friendData.id === owner.id || code === owner.player_code) {
       throw new StoreException(400, "That is your own Player ID!");
     }
 
     const existing = await queryOne(
       db,
       "SELECT created_at FROM friendships WHERE owner_player_id = ? AND friend_player_id = ?",
-      [owner.id, friend.id]
+      [owner.id, friendData.id]
     );
     const now = new Date().toISOString();
     if (!existing) {
       await db.execute({
         sql: "INSERT INTO friendships (id, owner_player_id, friend_player_id, created_at) VALUES (?, ?, ?, ?)",
-        args: [newId("fr"), owner.id, friend.id, now],
+        args: [newId("fr"), owner.id, friendData.id, now],
       });
       await db.execute({
         sql: `INSERT INTO notifications (
@@ -954,23 +1074,23 @@ export const libsqlStore: BadmintonStore = {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'friend_added', ?, ?, 'unread', ?)`,
         args: [
           newId("ntf"),
-          friend.id,
+          friendData.id,
           owner.id,
           owner.player_code,
           owner.name,
           owner.avatar,
-          String(ownerGroupRow.id),
-          String(ownerGroupRow.name),
-          String(ownerGroupRow.invite_code),
+          ownerGroupRow ? String(ownerGroupRow.id) : "",
+          ownerGroupRow ? String(ownerGroupRow.name) : "SmashClub Player",
+          ownerGroupRow ? String(ownerGroupRow.invite_code) : "",
           `${owner.avatar} ${owner.name} added you as a friend`,
-          `You can now send game invites to each other! Their Player ID is ${owner.player_code}.`,
+          `You can now view each other's ratings and send invites! Their Player ID is ${owner.player_code}.`,
           now,
         ],
       });
     }
 
     const summary = await buildFriendSummarySql(
-      friend.id,
+      friendData.id,
       existing ? String(existing.created_at) : now
     );
     if (!summary) throw new StoreException(404, "Friend profile could not be loaded.");
@@ -1069,12 +1189,19 @@ export const libsqlStore: BadmintonStore = {
       [playerId, targetGroup.id]
     );
     if (!samePlayer) {
-      const sourceRow = currentGroupId
-        ? await queryOne(db, "SELECT * FROM players WHERE id = ? AND group_id = ?", [
-            playerId,
-            currentGroupId,
-          ])
-        : await queryOne(db, "SELECT * FROM players WHERE id = ?", [playerId]);
+      const standaloneSource = await queryOne(
+        db,
+        "SELECT * FROM standalone_players WHERE id = ?",
+        [playerId]
+      );
+      const sourceRow =
+        standaloneSource ||
+        (currentGroupId
+          ? await queryOne(db, "SELECT * FROM players WHERE id = ? AND group_id = ?", [
+              playerId,
+              currentGroupId,
+            ])
+          : await queryOne(db, "SELECT * FROM players WHERE id = ?", [playerId]));
 
       const recipientName = sourceRow ? String(sourceRow.name) : "Invited Player";
       const existingByName = await queryOne(
@@ -1085,14 +1212,22 @@ export const libsqlStore: BadmintonStore = {
       if (existingByName) {
         joinedPlayerId = String(existingByName.id);
       } else {
-        const newPlrId = newId("plr");
-        const code = await generateUniquePlayerCodeSql();
+        const idUsedElsewhere = await queryOne(
+          db,
+          "SELECT 1 FROM players WHERE id = ?",
+          [playerId]
+        );
+        const newPlrId = idUsedElsewhere ? newId("plr") : playerId;
+        const code =
+          sourceRow?.player_code && !idUsedElsewhere
+            ? String(sourceRow.player_code)
+            : await generateUniquePlayerCodeSql();
         const now = new Date().toISOString();
         await db.execute({
           sql: `INSERT INTO players (
             id, group_id, player_code, name, avatar, skill_tier, singles_rating, doubles_rating,
             pin_hash, is_admin, is_guest, claimed, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 0.0, 0.0, ?, 0, 0, 1, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 1, ?)`,
           args: [
             newPlrId,
             targetGroup.id,
@@ -1100,8 +1235,10 @@ export const libsqlStore: BadmintonStore = {
             recipientName,
             sourceRow ? String(sourceRow.avatar || "🏸") : "🏸",
             sourceRow ? Number(sourceRow.skill_tier ?? 2) : 2,
+            sourceRow ? Number(sourceRow.singles_rating ?? 0) : 0.0,
+            sourceRow ? Number(sourceRow.doubles_rating ?? 0) : 0.0,
             sourceRow?.pin_hash ? String(sourceRow.pin_hash) : null,
-            now,
+            sourceRow ? String(sourceRow.created_at || now) : now,
           ],
         });
         joinedPlayerId = newPlrId;
@@ -1148,5 +1285,165 @@ export const libsqlStore: BadmintonStore = {
       groupId: targetGroup.id,
       joinedPlayerId,
     };
+  },
+
+  async getHubOnlyState(playerId) {
+    const db = await getDb();
+    if (!playerId) {
+      return {
+        needsGroup: true,
+        currentPlayer: null,
+        summary: null,
+        friends: [],
+        notifications: [],
+      } satisfies StandaloneHubState;
+    }
+
+    const sRow = await queryOne(
+      db,
+      "SELECT * FROM standalone_players WHERE id = ?",
+      [playerId]
+    );
+    const pRow = sRow
+      ? sRow
+      : await queryOne(db, "SELECT * FROM players WHERE id = ?", [playerId]);
+    if (!pRow) {
+      return {
+        needsGroup: true,
+        currentPlayer: null,
+        summary: null,
+        friends: [],
+        notifications: [],
+      } satisfies StandaloneHubState;
+    }
+
+    const currentPlayer = sRow ? mapStandaloneRow(sRow) : mapPlayer(pRow);
+    const [friendRows, notifRows, summary] = await Promise.all([
+      queryAll(
+        db,
+        "SELECT friend_player_id, created_at FROM friendships WHERE owner_player_id = ? ORDER BY created_at DESC",
+        [currentPlayer.id]
+      ),
+      queryAll(
+        db,
+        "SELECT * FROM notifications WHERE to_player_id = ? ORDER BY created_at DESC LIMIT 30",
+        [currentPlayer.id]
+      ),
+      buildFriendSummarySql(currentPlayer.id, currentPlayer.created_at),
+    ]);
+
+    const friends = (
+      await Promise.all(
+        friendRows.map((r) =>
+          buildFriendSummarySql(String(r.friend_player_id), String(r.created_at))
+        )
+      )
+    ).filter((f): f is FriendSummary => f !== null);
+
+    return {
+      needsGroup: true,
+      currentPlayer,
+      summary,
+      friends,
+      notifications: notifRows.map(mapNotification),
+    };
+  },
+
+  async createStandalonePlayer({ name, avatar, skillTier, pin }) {
+    const db = await getDb();
+    const id = newId("plr");
+    const now = new Date().toISOString();
+    const playerCode = await generateUniquePlayerCodeSql();
+    const pinHash = hashPin(pin);
+    await db.execute({
+      sql: `INSERT INTO standalone_players (
+        id, player_code, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, home_group_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, 0.0, 0.0, ?, '', ?)`,
+      args: [id, playerCode, name, avatar || "🏸", skillTier, pinHash, now],
+    });
+    const row = await queryOne(db, "SELECT * FROM standalone_players WHERE id = ?", [id]);
+    return mapStandaloneRow(row!);
+  },
+
+  async signInStandalonePlayer({ playerCode, pin }) {
+    const db = await getDb();
+    const code = playerCode.trim().toUpperCase();
+    const sRow = await queryOne(
+      db,
+      "SELECT * FROM standalone_players WHERE UPPER(player_code) = ?",
+      [code]
+    );
+    const pRow = sRow
+      ? sRow
+      : await queryOne(db, "SELECT * FROM players WHERE UPPER(player_code) = ?", [code]);
+    if (!pRow) {
+      throw new StoreException(404, `No player profile found for ID "${code}".`);
+    }
+    if (!pRow.pin_hash || hashPin(pin) !== String(pRow.pin_hash)) {
+      throw new StoreException(403, "Incorrect 4-digit passcode.", true);
+    }
+    const homeGroupId = sRow
+      ? (pRow.home_group_id ? String(pRow.home_group_id) : null)
+      : String(pRow.group_id);
+    return {
+      player: sRow ? mapStandaloneRow(pRow) : mapPlayer(pRow),
+      homeGroupId,
+    };
+  },
+
+  async joinGroupWithExistingPlayer({ groupId, existingPlayerId }) {
+    const db = await getDb();
+    const group = await resolveLibsqlGroup(groupId, null);
+    if (!group) throw new StoreException(404, "Club / group not found");
+
+    const same = await queryOne(
+      db,
+      "SELECT * FROM players WHERE id = ? AND group_id = ?",
+      [existingPlayerId, groupId]
+    );
+    if (same) return mapPlayer(same);
+
+    const sRow = await queryOne(
+      db,
+      "SELECT * FROM standalone_players WHERE id = ?",
+      [existingPlayerId]
+    );
+    if (!sRow) throw new StoreException(404, "Standalone player profile not found.");
+
+    const dupByName = await queryOne(
+      db,
+      "SELECT * FROM players WHERE group_id = ? AND LOWER(name) = LOWER(?)",
+      [groupId, String(sRow.name)]
+    );
+    if (dupByName) return mapPlayer(dupByName);
+
+    const usedInPlayers = await queryOne(db, "SELECT 1 FROM players WHERE id = ?", [
+      existingPlayerId,
+    ]);
+    const newPlrId = usedInPlayers ? newId("plr") : existingPlayerId;
+    const code = usedInPlayers
+      ? await generateUniquePlayerCodeSql()
+      : String(sRow.player_code);
+    const now = String(sRow.created_at || new Date().toISOString());
+    await db.execute({
+      sql: `INSERT INTO players (
+        id, group_id, player_code, name, avatar, skill_tier, singles_rating, doubles_rating,
+        pin_hash, is_admin, is_guest, claimed, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 1, ?)`,
+      args: [
+        newPlrId,
+        groupId,
+        code,
+        String(sRow.name),
+        String(sRow.avatar || "🏸"),
+        Number(sRow.skill_tier ?? 2),
+        Number(sRow.singles_rating ?? 0),
+        Number(sRow.doubles_rating ?? 0),
+        String(sRow.pin_hash),
+        now,
+      ],
+    });
+    const row = await queryOne(db, "SELECT * FROM players WHERE id = ?", [newPlrId]);
+    return mapPlayer(row!);
   },
 };

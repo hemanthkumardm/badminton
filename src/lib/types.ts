@@ -217,3 +217,11 @@ export interface DashboardState {
   friends: FriendSummary[];
   notifications: PlayerNotification[];
 }
+
+export interface StandaloneHubState {
+  needsGroup: true;
+  currentPlayer: Player | null;
+  summary: FriendSummary | null;
+  friends: FriendSummary[];
+  notifications: PlayerNotification[];
+}

@@ -7,12 +7,12 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const cookieStore = await cookies();
-    const groupId = body.groupId || cookieStore.get(GROUP_COOKIE)?.value;
+    const groupId = body.groupId || cookieStore.get(GROUP_COOKIE)?.value || null;
     const playerId = body.playerId || cookieStore.get(PLAYER_COOKIE)?.value;
 
-    if (!groupId || !playerId) {
+    if (!playerId) {
       return Response.json(
-        { error: "Please sign in with your player profile first." },
+        { error: "Please create or sign in with your Player Profile first." },
         { status: 401 }
       );
     }
@@ -20,7 +20,7 @@ export async function POST(request: NextRequest) {
     const friendCode = String(body.friendCode || "").trim().toUpperCase();
     const store = getStore();
     const friend = await store.addFriend({
-      ownerGroupId: String(groupId),
+      ownerGroupId: groupId ? String(groupId) : null,
       ownerPlayerId: String(playerId),
       friendCode,
     });

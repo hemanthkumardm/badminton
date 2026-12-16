@@ -9,6 +9,7 @@ import type {
   PollStatus,
   PollVote,
   RotationFormat,
+  StandaloneHubState,
 } from "./types";
 
 export interface StoreError {
@@ -42,6 +43,7 @@ export interface BadmintonStore {
     adminName: string;
     adminAvatar: string;
     adminPin: string;
+    existingPlayerId?: string | null;
     defaultVenue?: string;
     defaultTime?: string;
     defaultCourts?: number;
@@ -161,10 +163,29 @@ export interface BadmintonStore {
   deleteExpense(groupId: string, expenseId: string): Promise<void>;
 
   addFriend(input: {
-    ownerGroupId: string;
+    ownerGroupId?: string | null;
     ownerPlayerId: string;
     friendCode: string;
   }): Promise<FriendSummary>;
+
+  getHubOnlyState(playerId?: string | null): Promise<StandaloneHubState>;
+
+  createStandalonePlayer(input: {
+    name: string;
+    avatar: string;
+    skillTier: number;
+    pin: string;
+  }): Promise<Player>;
+
+  signInStandalonePlayer(input: {
+    playerCode: string;
+    pin: string;
+  }): Promise<{ player: Player; homeGroupId?: string | null }>;
+
+  joinGroupWithExistingPlayer(input: {
+    groupId: string;
+    existingPlayerId: string;
+  }): Promise<Player>;
 
   removeFriend(input: {
     ownerPlayerId: string;

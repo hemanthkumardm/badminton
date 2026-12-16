@@ -75,6 +75,20 @@ export async function POST(request: NextRequest) {
       return Response.json({ player }, { status: 201 });
     }
 
+    if (action === "join_existing") {
+      const existingPlayerId = cookieStore.get(PLAYER_COOKIE)?.value;
+      if (!existingPlayerId) {
+        return Response.json({ error: "No signed-in player profile found." }, { status: 401 });
+      }
+      const player = await store.joinGroupWithExistingPlayer({
+        groupId: group.id,
+        existingPlayerId,
+      });
+      cookieStore.set(GROUP_COOKIE, group.id, { path: "/", maxAge: 60 * 60 * 24 * 365 });
+      cookieStore.set(PLAYER_COOKIE, player.id, { path: "/", maxAge: 60 * 60 * 24 * 365 });
+      return Response.json({ player });
+    }
+
     return Response.json({ error: "Unsupported action" }, { status: 400 });
   } catch (err) {
     return handleStoreError(err);

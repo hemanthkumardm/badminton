@@ -8,6 +8,9 @@ import {
   Download,
   Flame,
   History,
+  KeyRound,
+  LogOut,
+  PlusCircle,
   Send,
   Share2,
   TrendingUp,
@@ -21,11 +24,28 @@ import {
   exportPlayerHistoryCsv,
   type RatingTimelinePoint,
 } from "@/lib/player-analytics";
-import type { DashboardState, FriendSummary, PlayerNotification } from "@/lib/types";
+import type {
+  FriendSummary,
+  Group,
+  Match,
+  Player,
+  PlayerNotification,
+  PlayerStats,
+} from "@/lib/types";
+
+const AVATARS = ["⚡", "🔥", "🦁", "🌟", "🦊", "🐼", "🦋", "🦅", "🐯", "🎯", "🏸", "👑"];
 
 interface PlayerHubTabProps {
-  state: DashboardState;
-  onOpenAuth: () => void;
+  group: Group | null;
+  currentPlayer: Player | null;
+  players: Player[];
+  matches: Match[];
+  leaderboard: PlayerStats[];
+  friends: FriendSummary[];
+  notifications: PlayerNotification[];
+  standaloneSummary?: FriendSummary | null;
+  onOpenAuth?: () => void;
+  onOpenGameLobby?: () => void;
   onRefresh: () => Promise<void>;
   onSwitchGroupByCode: (inviteCode: string) => Promise<void>;
   showToast: (msg: string) => void;
@@ -97,7 +117,13 @@ function RatingSparklineChart({
     <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-3">
       <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
         <span>0.00–5.00 Scale Progression ({points.length} rated matches)</span>
-        <span className={accent === "emerald" ? "text-emerald-300 font-semibold" : "text-sky-300 font-semibold"}>
+        <span
+          className={
+            accent === "emerald"
+              ? "text-emerald-300 font-semibold"
+              : "text-sky-300 font-semibold"
+          }
+        >
           Latest: {points[points.length - 1].rating.toFixed(2)}
         </span>
       </div>
@@ -120,12 +146,7 @@ function RatingSparklineChart({
                 stroke="rgba(148,163,184,0.14)"
                 strokeDasharray="3 3"
               />
-              <text
-                x={2}
-                y={y + 3}
-                fontSize="9"
-                fill="rgba(148,163,184,0.65)"
-              >
+              <text x={2} y={y + 3} fontSize="9" fill="rgba(148,163,184,0.65)">
                 {val}
               </text>
             </g>
@@ -141,16 +162,15 @@ function RatingSparklineChart({
           strokeLinejoin="round"
         />
         {coords.slice(1).map((c) => (
-          <g key={c.point.matchId}>
-            <circle
-              cx={c.x}
-              cy={c.y}
-              r={4}
-              fill={c.point.won ? "#10b981" : "#f59e0b"}
-              stroke="#0f172a"
-              strokeWidth="1.5"
-            />
-          </g>
+          <circle
+            key={c.point.matchId}
+            cx={c.x}
+            cy={c.y}
+            r={4}
+            fill={c.point.won ? "#10b981" : "#f59e0b"}
+            stroke="#0f172a"
+            strokeWidth="1.5"
+          />
         ))}
       </svg>
     </div>
@@ -158,14 +178,29 @@ function RatingSparklineChart({
 }
 
 export function PlayerHubTab({
-  state,
+  group,
+  currentPlayer,
+  players,
+  matches,
+  leaderboard,
+  friends,
+  notifications,
+  standaloneSummary,
   onOpenAuth,
+  onOpenGameLobby,
   onRefresh,
   onSwitchGroupByCode,
   showToast,
 }: PlayerHubTabProps) {
-  const { currentPlayer, players, matches, leaderboard, friends, notifications, group } =
-    state;
+  const [authTab, setAuthTab] = useState<"create" | "signin">("create");
+  const [regName, setRegName] = useState("");
+  const [regAvatar, setRegAvatar] = useState("⚡");
+  const [regSkillTier, setRegSkillTier] = useState(2);
+  const [regPin, setRegPin] = useState("");
+  const [signInCode, setSignInCode] = useState("");
+  const [signInPin, setSignInPin] = useState("");
+  const [authErr, setAuthErr] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
 
   const [friendCodeInput, setFriendCodeInput] = useState("");
   const [inviteNote, setInviteNote] = useState("");
@@ -181,9 +216,9 @@ export function PlayerHubTab({
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const analytics = useMemo(() => {
-    if (!currentPlayer) return null;
+    if (!currentPlayer || !group) return null;
     return buildPlayerHubAnalytics(currentPlayer.id, matches, players);
-  }, [currentPlayer, matches, players]);
+  }, [currentPlayer, group, matches, players]);
 
   const myStats = useMemo(() => {
     if (!currentPlayer) return null;
@@ -202,7 +237,7 @@ export function PlayerHubTab({
   );
 
   const groupMatesNotFriends = useMemo(() => {
-    if (!currentPlayer) return [];
+    if (!currentPlayer || !group) return [];
     return players.filter(
       (p) =>
         p.id !== currentPlayer.id &&
@@ -210,27 +245,270 @@ export function PlayerHubTab({
         Boolean(p.player_code) &&
         !friendIdSet.has(p.id)
     );
-  }, [currentPlayer, players, friendIdSet]);
+  }, [currentPlayer, group, players, friendIdSet]);
 
-  if (!currentPlayer || !analytics) {
+  async function handleStandaloneCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthLoading(true);
+    setAuthErr(null);
+    try {
+      const res = await fetch("/api/players/standalone", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "create",
+          name: regName,
+          avatar: regAvatar,
+          skillTier: regSkillTier,
+          pin: regPin,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setAuthErr(d.error || "Could not create player profile.");
+        return;
+      }
+      await onRefresh();
+      showToast(`Welcome ${d.player.avatar} ${d.player.name}! ID: ${d.player.player_code}`);
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  async function handleStandaloneSignin(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthLoading(true);
+    setAuthErr(null);
+    try {
+      const res = await fetch("/api/players/standalone", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "signin",
+          playerCode: signInCode,
+          pin: signInPin,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setAuthErr(d.error || "Sign in failed.");
+        return;
+      }
+      await onRefresh();
+      showToast(`Signed in as ${d.player.avatar} ${d.player.name}!`);
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  async function handleSignOut() {
+    await fetch("/api/players/standalone", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "signout" }),
+    });
+    await onRefresh();
+    showToast("Signed out of player profile.");
+  }
+
+  if (!currentPlayer) {
     return (
       <div className="space-y-4">
-        <section className="rounded-2xl bg-slate-900/90 border border-slate-800 p-6 text-center space-y-3 shadow-lg">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mx-auto text-2xl">
-            🪪
+        <section className="rounded-3xl bg-slate-900/95 border border-slate-800 p-5 space-y-4 shadow-xl">
+          <div className="text-center space-y-1.5">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mx-auto text-2xl">
+              🪪
+            </div>
+            <h2 className="text-lg font-bold text-white">Personal Player Dashboard</h2>
+            <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
+              Access your personal stats, unique 6-character{" "}
+              <span className="text-emerald-300 font-semibold">Player ID</span>, friends list, and
+              game invites—even before joining any match group!
+            </p>
           </div>
-          <h2 className="text-lg font-bold text-white">Your Personal Badminton Hub</h2>
-          <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
-            Sign in with your 4-digit PIN or create a player profile to unlock your
-            unique 6-character <span className="text-emerald-300 font-semibold">Player ID</span>,
-            personal rating progress charts, friend tracker, and in-app game invites.
-          </p>
-          <button
-            onClick={onOpenAuth}
-            className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition cursor-pointer"
-          >
-            Sign In / Create Player Profile
-          </button>
+
+          <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-slate-950 border border-slate-800">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthTab("create");
+                setAuthErr(null);
+              }}
+              className={`py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                authTab === "create"
+                  ? "bg-emerald-500 text-slate-950"
+                  : "text-slate-300 hover:bg-slate-800"
+              }`}
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              Create Profile
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthTab("signin");
+                setAuthErr(null);
+              }}
+              className={`py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                authTab === "signin"
+                  ? "bg-sky-400 text-slate-950"
+                  : "text-slate-300 hover:bg-slate-800"
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              Sign In with ID
+            </button>
+          </div>
+
+          {authErr && (
+            <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-3.5 py-2.5 text-xs text-rose-200">
+              {authErr}
+            </div>
+          )}
+
+          {authTab === "create" ? (
+            <form onSubmit={handleStandaloneCreate} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Your Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={24}
+                  value={regName}
+                  onChange={(e) => setRegName(e.target.value)}
+                  placeholder="e.g. Hemanth"
+                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Avatar
+                  </label>
+                  <select
+                    value={regAvatar}
+                    onChange={(e) => setRegAvatar(e.target.value)}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-base text-white"
+                  >
+                    {AVATARS.map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    4-Digit Passcode
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    inputMode="numeric"
+                    minLength={4}
+                    maxLength={4}
+                    value={regPin}
+                    onChange={(e) => setRegPin(e.target.value.replace(/\D/g, ""))}
+                    placeholder="1234"
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm font-mono tracking-[0.35em] text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Skill Level
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { tier: 1, label: "Casual" },
+                    { tier: 2, label: "Regular" },
+                    { tier: 3, label: "Smash Pro" },
+                  ].map((item) => (
+                    <button
+                      key={item.tier}
+                      type="button"
+                      onClick={() => setRegSkillTier(item.tier)}
+                      className={`py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                        regSkillTier === item.tier
+                          ? "bg-emerald-500/20 border-emerald-400 text-emerald-200"
+                          : "bg-slate-950 border-slate-800 text-slate-400"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading || !regName.trim() || regPin.length !== 4}
+                className="w-full py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-sm transition cursor-pointer"
+              >
+                {authLoading ? "Creating Profile..." : "Create Profile & Get Player ID"}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleStandaloneSignin} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Your 6-Character Player ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={6}
+                  value={signInCode}
+                  onChange={(e) =>
+                    setSignInCode(
+                      e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "")
+                    )
+                  }
+                  placeholder="K9M4P2"
+                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-center text-lg font-mono font-black tracking-[0.35em] text-sky-300"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  4-Digit Passcode
+                </label>
+                <input
+                  type="password"
+                  required
+                  inputMode="numeric"
+                  minLength={4}
+                  maxLength={4}
+                  value={signInPin}
+                  onChange={(e) => setSignInPin(e.target.value.replace(/\D/g, ""))}
+                  placeholder="1234"
+                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-center text-sm font-mono tracking-[0.4em] text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={
+                  authLoading || signInCode.length !== 6 || signInPin.length !== 4
+                }
+                className="w-full py-3 rounded-2xl bg-sky-400 hover:bg-sky-300 disabled:opacity-40 text-slate-950 font-extrabold text-sm transition cursor-pointer"
+              >
+                {authLoading ? "Signing In..." : "Unlock My Dashboard"}
+              </button>
+            </form>
+          )}
+
+          {group && onOpenAuth && (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="w-full py-2 text-xs font-semibold text-slate-400 hover:text-white cursor-pointer"
+            >
+              Or pick an existing player inside {group.name} →
+            </button>
+          )}
         </section>
       </div>
     );
@@ -248,6 +526,7 @@ export function PlayerHubTab({
   };
 
   const handleDownloadCsv = () => {
+    if (!analytics) return;
     const csv = exportPlayerHistoryCsv(currentPlayer, analytics.matchRows);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -302,6 +581,11 @@ export function PlayerHubTab({
   };
 
   const handleInviteFriend = async (friend: FriendSummary) => {
+    if (!group) {
+      if (onOpenGameLobby) onOpenGameLobby();
+      showToast("Host or join a game first to send a game invite!");
+      return;
+    }
     setBusyAction(`inv:${friend.player_id}`);
     try {
       const res = await fetch("/api/invites", {
@@ -342,7 +626,7 @@ export function PlayerHubTab({
       }
 
       if (action === "accept" && data.inviteCode) {
-        if (data.groupId && data.groupId !== group.id) {
+        if (!group || (data.groupId && data.groupId !== group.id)) {
           showToast(`Joined ${notif.group_name} & voted IN!`);
           await onSwitchGroupByCode(String(data.inviteCode));
           return;
@@ -355,7 +639,17 @@ export function PlayerHubTab({
     }
   };
 
-  const filteredMatches = analytics.matchRows.filter(
+  const wins = group ? myStats?.stats.wins ?? 0 : standaloneSummary?.wins ?? 0;
+  const losses = group ? myStats?.stats.losses ?? 0 : standaloneSummary?.losses ?? 0;
+  const winRate = group ? myStats?.stats.winRate ?? 0 : standaloneSummary?.win_rate ?? 0;
+  const currentStreak = group
+    ? myStats?.stats.currentStreak ?? 0
+    : standaloneSummary?.current_streak ?? 0;
+  const bestStreak = group
+    ? myStats?.stats.bestStreak ?? 0
+    : standaloneSummary?.best_streak ?? 0;
+
+  const filteredMatches = (analytics?.matchRows ?? []).filter(
     (r) => historyFilter === "all" || r.match.mode === historyFilter
   );
 
@@ -371,9 +665,13 @@ export function PlayerHubTab({
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-lg font-bold text-white">{currentPlayer.name}</h2>
-                {myStats && (
+                {group && myStats ? (
                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
                     Rank #{myStats.rank} in {group.name}
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                    Open Player Profile
                   </span>
                 )}
               </div>
@@ -404,19 +702,27 @@ export function PlayerHubTab({
               <Share2 className="w-3.5 h-3.5" />
               Share ID
             </button>
+            {analytics && (
+              <button
+                onClick={handleDownloadCsv}
+                disabled={analytics.matchRows.length === 0}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer"
+                title="Download CSV match history"
+              >
+                <Download className="w-3.5 h-3.5" />
+                CSV
+              </button>
+            )}
             <button
-              onClick={handleDownloadCsv}
-              disabled={analytics.matchRows.length === 0}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer"
-              title="Download CSV match history"
+              onClick={handleSignOut}
+              className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-400 hover:text-rose-300 transition cursor-pointer"
+              title="Sign out"
             >
-              <Download className="w-3.5 h-3.5" />
-              CSV
+              <LogOut className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Shareable Player ID Pill */}
         <div className="mt-3.5 rounded-xl bg-slate-950/75 border border-slate-800 px-3.5 py-2.5 flex items-center justify-between gap-2">
           <div>
             <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
@@ -434,6 +740,16 @@ export function PlayerHubTab({
             Copy ID
           </button>
         </div>
+
+        {!group && onOpenGameLobby && (
+          <button
+            type="button"
+            onClick={onOpenGameLobby}
+            className="mt-3 w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-lime-400 text-slate-950 font-extrabold text-xs transition cursor-pointer"
+          >
+            Not in a match yet? Join with Game ID or Host New Game →
+          </button>
+        )}
       </section>
 
       {/* Notifications Inbox */}
@@ -441,7 +757,7 @@ export function PlayerHubTab({
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2">
             <Bell className="w-4 h-4 text-amber-400" />
-            <h3 className="text-sm font-bold text-white">Notifications & Invites</h3>
+            <h3 className="text-sm font-bold text-white">Notifications &amp; Invites</h3>
             {unreadCount > 0 && (
               <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-500 text-white">
                 {unreadCount} new
@@ -452,7 +768,7 @@ export function PlayerHubTab({
 
         {notifications.length === 0 ? (
           <div className="text-xs text-slate-500 py-3 text-center rounded-xl bg-slate-950/50 border border-slate-800/70">
-            No notifications yet. Add friends below so you can invite each other to games!
+            No notifications yet. Share your Player ID above so friends can add and invite you!
           </div>
         ) : (
           <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
@@ -469,26 +785,22 @@ export function PlayerHubTab({
                       : "bg-slate-950/60 border-slate-800/80 opacity-80"
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-white">{n.title}</div>
-                      <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-                        {n.message}
-                      </p>
-                      <div className="text-[10px] text-slate-500 mt-1">
-                        {new Date(n.created_at).toLocaleString(undefined, {
-                          month: "short",
-                          day: "numeric",
-                          hour: "numeric",
-                          minute: "2-digit",
-                        })}
-                        {n.status !== "unread" && (
-                          <span className="ml-2 uppercase font-semibold text-slate-400">
-                            • {n.status}
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                  <div className="text-xs font-bold text-white">{n.title}</div>
+                  <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+                    {n.message}
+                  </p>
+                  <div className="text-[10px] text-slate-500 mt-1">
+                    {new Date(n.created_at).toLocaleString(undefined, {
+                      month: "short",
+                      day: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}
+                    {n.status !== "unread" && (
+                      <span className="ml-2 uppercase font-semibold text-slate-400">
+                        • {n.status}
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 mt-2.5">
@@ -500,7 +812,7 @@ export function PlayerHubTab({
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" />
-                          Join & Vote In
+                          Join &amp; Vote In
                         </button>
                         {n.status !== "declined" && (
                           <button
@@ -526,15 +838,7 @@ export function PlayerHubTab({
                       </button>
                     )}
 
-                    {isUnread && (!isInvite || n.status !== "unread") && (
-                      <button
-                        onClick={() => handleRespondNotification(n, "read")}
-                        className="text-[11px] text-slate-400 hover:text-white px-2 py-1 cursor-pointer"
-                      >
-                        Mark read
-                      </button>
-                    )}
-                    {!isInvite && isUnread && (
+                    {isUnread && (
                       <button
                         onClick={() => handleRespondNotification(n, "read")}
                         className="text-[11px] text-slate-400 hover:text-white px-2 py-1 cursor-pointer"
@@ -550,112 +854,129 @@ export function PlayerHubTab({
         )}
       </section>
 
-      {/* Personal Progress Stats & Rating Progression Chart */}
+      {/* Personal Progress Stats */}
       <section className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 shadow-lg space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-emerald-400" />
-            <h3 className="text-sm font-bold text-white">My Progress & Form</h3>
+            <h3 className="text-sm font-bold text-white">My Progress &amp; Form</h3>
           </div>
-          <div className="inline-flex rounded-xl bg-slate-950 p-0.5 border border-slate-800">
-            <button
-              onClick={() => setChartMode("doubles")}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                chartMode === "doubles"
-                  ? "bg-emerald-500 text-slate-950"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Doubles
-            </button>
-            <button
-              onClick={() => setChartMode("singles")}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                chartMode === "singles"
-                  ? "bg-sky-500 text-slate-950"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Singles
-            </button>
-          </div>
+          {analytics && (
+            <div className="inline-flex rounded-xl bg-slate-950 p-0.5 border border-slate-800">
+              <button
+                onClick={() => setChartMode("doubles")}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  chartMode === "doubles"
+                    ? "bg-emerald-500 text-slate-950"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Doubles
+              </button>
+              <button
+                onClick={() => setChartMode("singles")}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  chartMode === "singles"
+                    ? "bg-sky-500 text-slate-950"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Singles
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-2.5">
-            <div className="text-[10px] text-slate-400 uppercase">Club Points</div>
+            <div className="text-[10px] text-slate-400 uppercase">
+              {group ? "Club Points" : "Doubles Rating"}
+            </div>
             <div className="text-lg font-extrabold text-emerald-300">
-              {myStats?.stats.points ?? 0} pts
+              {group
+                ? `${myStats?.stats.points ?? 0} pts`
+                : currentPlayer.doubles_rating.toFixed(2)}
             </div>
             <div className="text-[10px] text-slate-500">
-              +{myStats?.stats.todayPoints ?? 0} today
+              {group
+                ? `+${myStats?.stats.todayPoints ?? 0} today`
+                : `Singles ${currentPlayer.singles_rating.toFixed(2)}`}
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-2.5">
             <div className="text-[10px] text-slate-400 uppercase">Win Rate</div>
-            <div className="text-lg font-extrabold text-white">
-              {myStats?.stats.winRate ?? 0}%
-            </div>
+            <div className="text-lg font-extrabold text-white">{winRate}%</div>
             <div className="text-[10px] text-slate-500">
-              {myStats?.stats.wins ?? 0}W – {myStats?.stats.losses ?? 0}L
+              {wins}W – {losses}L
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-2.5">
             <div className="text-[10px] text-slate-400 uppercase">Streak</div>
             <div className="text-lg font-extrabold text-amber-300 flex items-center gap-1">
               <Flame className="w-4 h-4" />
-              {myStats?.stats.currentStreak ?? 0}
+              {currentStreak}
             </div>
-            <div className="text-[10px] text-slate-500">
-              Best: {myStats?.stats.bestStreak ?? 0} wins
-            </div>
+            <div className="text-[10px] text-slate-500">Best: {bestStreak} wins</div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-2.5">
-            <div className="text-[10px] text-slate-400 uppercase">Avg Margin</div>
+            <div className="text-[10px] text-slate-400 uppercase">
+              {analytics ? "Avg Margin" : "Matches"}
+            </div>
             <div
               className={`text-lg font-extrabold ${
-                analytics.avgMargin >= 0 ? "text-emerald-300" : "text-rose-300"
+                analytics
+                  ? analytics.avgMargin >= 0
+                    ? "text-emerald-300"
+                    : "text-rose-300"
+                  : "text-sky-300"
               }`}
             >
-              {analytics.avgMargin >= 0 ? "+" : ""}
-              {analytics.avgMargin}
+              {analytics
+                ? `${analytics.avgMargin >= 0 ? "+" : ""}${analytics.avgMargin}`
+                : standaloneSummary?.matches_played ?? 0}
             </div>
             <div className="text-[10px] text-slate-500">
-              {analytics.totalPointsScored}:{analytics.totalPointsConceded} pts
+              {analytics
+                ? `${analytics.totalPointsScored}:${analytics.totalPointsConceded} pts`
+                : standaloneSummary?.group_name || "All sessions"}
             </div>
           </div>
         </div>
 
-        <RatingSparklineChart
-          points={
-            chartMode === "doubles"
-              ? analytics.doublesCurve
-              : analytics.singlesCurve
-          }
-          accent={chartMode === "doubles" ? "emerald" : "sky"}
-          emptyLabel={`Play a completed ${chartMode} match to plot your 0.00–5.00 rating progress curve.`}
-        />
+        {analytics && (
+          <>
+            <RatingSparklineChart
+              points={
+                chartMode === "doubles"
+                  ? analytics.doublesCurve
+                  : analytics.singlesCurve
+              }
+              accent={chartMode === "doubles" ? "emerald" : "sky"}
+              emptyLabel={`Play a completed ${chartMode} match to plot your 0.00–5.00 rating progress curve.`}
+            />
 
-        {analytics.closestWin && (
-          <div className="text-[11px] text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded-xl px-3 py-2">
-            🔥 <span className="text-slate-200 font-semibold">Clutch win:</span>{" "}
-            {analytics.closestWin}
-          </div>
-        )}
+            {analytics.closestWin && (
+              <div className="text-[11px] text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded-xl px-3 py-2">
+                🔥 <span className="text-slate-200 font-semibold">Clutch win:</span>{" "}
+                {analytics.closestWin}
+              </div>
+            )}
 
-        {myStats && myStats.stats.badges.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 pt-1">
-            {myStats.stats.badges.map((b) => (
-              <span
-                key={b.id}
-                title={b.detail}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-[11px] text-slate-200"
-              >
-                <span>{b.icon}</span>
-                <span>{b.label}</span>
-              </span>
-            ))}
-          </div>
+            {myStats && myStats.stats.badges.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {myStats.stats.badges.map((b) => (
+                  <span
+                    key={b.id}
+                    title={b.detail}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-[11px] text-slate-200"
+                  >
+                    <span>{b.icon}</span>
+                    <span>{b.label}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </section>
 
@@ -665,12 +986,11 @@ export function PlayerHubTab({
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-sky-400" />
             <h3 className="text-sm font-bold text-white">
-              Friends & Progress ({friends.length})
+              Friends &amp; Progress ({friends.length})
             </h3>
           </div>
         </div>
 
-        {/* Add Friend by Player ID */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -700,8 +1020,7 @@ export function PlayerHubTab({
           </button>
         </form>
 
-        {/* Quick-Add Groupmates Chips */}
-        {groupMatesNotFriends.length > 0 && (
+        {group && groupMatesNotFriends.length > 0 && (
           <div className="space-y-1.5">
             <div className="text-[11px] text-slate-400">
               Quick-add players from {group.name}:
@@ -725,8 +1044,7 @@ export function PlayerHubTab({
           </div>
         )}
 
-        {/* Optional Note attached to In-App Game Invites */}
-        {friends.length > 0 && (
+        {group && friends.length > 0 && (
           <input
             type="text"
             maxLength={80}
@@ -737,7 +1055,6 @@ export function PlayerHubTab({
           />
         )}
 
-        {/* Friends List */}
         {friends.length === 0 ? (
           <div className="text-xs text-slate-500 py-3 text-center rounded-xl bg-slate-950/50 border border-slate-800/70">
             No friends added yet. Enter a friend&apos;s 6-character Player ID above to
@@ -785,28 +1102,30 @@ export function PlayerHubTab({
                     </button>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleInviteFriend(f)}
-                        disabled={busyAction === `inv:${f.player_id}`}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                          isInvited
-                            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                            : "bg-emerald-500 hover:bg-emerald-400 text-slate-950"
-                        }`}
-                      >
-                        {isInvited ? (
-                          <>
-                            <UserCheck className="w-3.5 h-3.5" />
-                            Invited
-                          </>
-                        ) : (
-                          <>
-                            <Send className="w-3.5 h-3.5" />
-                            Invite
-                          </>
-                        )}
-                      </button>
+                      {group && (
+                        <button
+                          type="button"
+                          onClick={() => handleInviteFriend(f)}
+                          disabled={busyAction === `inv:${f.player_id}`}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                            isInvited
+                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                              : "bg-emerald-500 hover:bg-emerald-400 text-slate-950"
+                          }`}
+                        >
+                          {isInvited ? (
+                            <>
+                              <UserCheck className="w-3.5 h-3.5" />
+                              Invited
+                            </>
+                          ) : (
+                            <>
+                              <Send className="w-3.5 h-3.5" />
+                              Invite
+                            </>
+                          )}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleRemoveFriend(f)}
@@ -819,7 +1138,6 @@ export function PlayerHubTab({
                     </div>
                   </div>
 
-                  {/* Expandable Friend Progress Drawer */}
                   {isExpanded && (
                     <div className="pt-2 border-t border-slate-800/80 space-y-2">
                       <div className="grid grid-cols-3 gap-2 text-center">
@@ -836,7 +1154,9 @@ export function PlayerHubTab({
                           </div>
                         </div>
                         <div className="rounded-lg bg-slate-900 p-2">
-                          <div className="text-[10px] text-slate-500">Doubles / Singles</div>
+                          <div className="text-[10px] text-slate-500">
+                            Doubles / Singles
+                          </div>
                           <div className="text-xs font-bold text-emerald-300">
                             {f.doubles_rating.toFixed(2)} / {f.singles_rating.toFixed(2)}
                           </div>
@@ -894,179 +1214,222 @@ export function PlayerHubTab({
         )}
       </section>
 
-      {/* My Match History, Best Partners & Head-to-Head */}
-      <section className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 shadow-lg space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <History className="w-4 h-4 text-emerald-400" />
-            <h3 className="text-sm font-bold text-white">My Matches & Rivalries</h3>
-          </div>
-          <div className="inline-flex rounded-xl bg-slate-950 p-0.5 border border-slate-800 text-xs">
-            {(
-              [
-                { id: "history", label: "Matches" },
-                { id: "partners", label: "Partners" },
-                { id: "opponents", label: "Head-to-Head" },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setDetailTab(t.id)}
-                className={`px-2.5 py-1 rounded-lg font-semibold transition cursor-pointer ${
-                  detailTab === t.id
-                    ? "bg-slate-800 text-white"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {detailTab === "history" && (
-          <>
-            <div className="flex gap-1.5">
-              {(["all", "doubles", "singles"] as const).map((mode) => (
+      {/* Match History / Recent Standalone Matches */}
+      {analytics ? (
+        <section className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 shadow-lg space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-emerald-400" />
+              <h3 className="text-sm font-bold text-white">My Matches &amp; Rivalries</h3>
+            </div>
+            <div className="inline-flex rounded-xl bg-slate-950 p-0.5 border border-slate-800 text-xs">
+              {(
+                [
+                  { id: "history", label: "Matches" },
+                  { id: "partners", label: "Partners" },
+                  { id: "opponents", label: "Head-to-Head" },
+                ] as const
+              ).map((t) => (
                 <button
-                  key={mode}
-                  onClick={() => setHistoryFilter(mode)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold capitalize transition cursor-pointer ${
-                    historyFilter === mode
-                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                      : "bg-slate-950 text-slate-400 border border-slate-800"
+                  key={t.id}
+                  onClick={() => setDetailTab(t.id)}
+                  className={`px-2.5 py-1 rounded-lg font-semibold transition cursor-pointer ${
+                    detailTab === t.id
+                      ? "bg-slate-800 text-white"
+                      : "text-slate-400 hover:text-white"
                   }`}
                 >
-                  {mode}
+                  {t.label}
                 </button>
               ))}
             </div>
+          </div>
 
-            {filteredMatches.length === 0 ? (
-              <div className="text-xs text-slate-500 py-4 text-center">
-                No completed matches in this view yet.
-              </div>
-            ) : (
-              <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
-                {filteredMatches.slice(0, 20).map((r) => (
-                  <div
-                    key={r.match.id}
-                    className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 flex items-center justify-between gap-2"
+          {detailTab === "history" && (
+            <>
+              <div className="flex gap-1.5">
+                {(["all", "doubles", "singles"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    onClick={() => setHistoryFilter(mode)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold capitalize transition cursor-pointer ${
+                      historyFilter === mode
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                        : "bg-slate-950 text-slate-400 border border-slate-800"
+                    }`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                            r.won
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : "bg-rose-500/20 text-rose-300"
-                          }`}
-                        >
-                          {r.won ? "WIN" : "LOSS"} {r.myScore}-{r.oppScore}
-                        </span>
-                        <span className="text-[11px] uppercase text-slate-500 font-semibold">
-                          {r.match.mode} • Ct {r.match.court_number}
-                        </span>
-                        <span className="text-[10px] text-slate-500">
-                          {r.match.match_date}
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-200 mt-1 truncate">
-                        {r.partnerNames.length > 0 && (
-                          <span className="text-slate-400">
-                            with {r.partnerNames.join(", ")}{" "}
-                          </span>
-                        )}
-                        vs {r.opponentNames.join(" & ")}
-                      </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <div
-                        className={`text-xs font-mono font-bold ${
-                          r.ratingDelta >= 0 ? "text-emerald-300" : "text-rose-300"
-                        }`}
-                      >
-                        {r.ratingDelta >= 0 ? "+" : ""}
-                        {r.ratingDelta.toFixed(2)}
-                      </div>
-                      {r.ratingAfter !== null && (
-                        <div className="text-[10px] text-slate-500 font-mono">
-                          → {r.ratingAfter.toFixed(2)}
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                    {mode}
+                  </button>
                 ))}
               </div>
-            )}
-          </>
-        )}
 
-        {detailTab === "partners" && (
-          <div className="space-y-1.5">
-            {analytics.partners.length === 0 ? (
-              <div className="text-xs text-slate-500 py-4 text-center">
-                Play doubles matches to discover your highest win-rate partners!
-              </div>
-            ) : (
-              analytics.partners.map((p) => (
-                <div
-                  key={p.playerId}
-                  className="flex items-center justify-between rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg">{p.avatar}</span>
-                    <div>
-                      <div className="font-bold text-white">{p.name}</div>
-                      <div className="text-[11px] text-slate-400">
-                        {p.wins}W – {p.losses}L ({p.games} games)
-                      </div>
-                    </div>
-                  </div>
-                  <span className="font-mono font-bold text-emerald-300">
-                    {p.winRate}% Win
-                  </span>
+              {filteredMatches.length === 0 ? (
+                <div className="text-xs text-slate-500 py-4 text-center">
+                  No completed matches in this view yet.
                 </div>
-              ))
-            )}
-          </div>
-        )}
+              ) : (
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+                  {filteredMatches.slice(0, 20).map((r) => (
+                    <div
+                      key={r.match.id}
+                      className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                              r.won
+                                ? "bg-emerald-500/20 text-emerald-300"
+                                : "bg-rose-500/20 text-rose-300"
+                            }`}
+                          >
+                            {r.won ? "WIN" : "LOSS"} {r.myScore}-{r.oppScore}
+                          </span>
+                          <span className="text-[11px] uppercase text-slate-500 font-semibold">
+                            {r.match.mode} • Ct {r.match.court_number}
+                          </span>
+                          <span className="text-[10px] text-slate-500">
+                            {r.match.match_date}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-200 mt-1 truncate">
+                          {r.partnerNames.length > 0 && (
+                            <span className="text-slate-400">
+                              with {r.partnerNames.join(", ")}{" "}
+                            </span>
+                          )}
+                          vs {r.opponentNames.join(" & ")}
+                        </div>
+                      </div>
 
-        {detailTab === "opponents" && (
-          <div className="space-y-1.5">
-            {analytics.opponents.length === 0 ? (
-              <div className="text-xs text-slate-500 py-4 text-center">
-                Complete matches to unlock your head-to-head rivalry record.
-              </div>
-            ) : (
-              analytics.opponents.map((o) => (
-                <div
-                  key={o.playerId}
-                  className="flex items-center justify-between rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg">{o.avatar}</span>
-                    <div>
-                      <div className="font-bold text-white">{o.name}</div>
-                      <div className="text-[11px] text-slate-400">
-                        Record: {o.wins}W – {o.losses}L
+                      <div className="text-right shrink-0">
+                        <div
+                          className={`text-xs font-mono font-bold ${
+                            r.ratingDelta >= 0 ? "text-emerald-300" : "text-rose-300"
+                          }`}
+                        >
+                          {r.ratingDelta >= 0 ? "+" : ""}
+                          {r.ratingDelta.toFixed(2)}
+                        </div>
+                        {r.ratingAfter !== null && (
+                          <div className="text-[10px] text-slate-500 font-mono">
+                            → {r.ratingAfter.toFixed(2)}
+                          </div>
+                        )}
                       </div>
                     </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          {detailTab === "partners" && (
+            <div className="space-y-1.5">
+              {analytics.partners.length === 0 ? (
+                <div className="text-xs text-slate-500 py-4 text-center">
+                  Play doubles matches to discover your highest win-rate partners!
+                </div>
+              ) : (
+                analytics.partners.map((p) => (
+                  <div
+                    key={p.playerId}
+                    className="flex items-center justify-between rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-lg">{p.avatar}</span>
+                      <div>
+                        <div className="font-bold text-white">{p.name}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {p.wins}W – {p.losses}L ({p.games} games)
+                        </div>
+                      </div>
+                    </div>
+                    <span className="font-mono font-bold text-emerald-300">
+                      {p.winRate}% Win
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {detailTab === "opponents" && (
+            <div className="space-y-1.5">
+              {analytics.opponents.length === 0 ? (
+                <div className="text-xs text-slate-500 py-4 text-center">
+                  Complete matches to unlock your head-to-head rivalry record.
+                </div>
+              ) : (
+                analytics.opponents.map((o) => (
+                  <div
+                    key={o.playerId}
+                    className="flex items-center justify-between rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-lg">{o.avatar}</span>
+                      <div>
+                        <div className="font-bold text-white">{o.name}</div>
+                        <div className="text-[11px] text-slate-400">
+                          Record: {o.wins}W – {o.losses}L
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`font-mono font-bold ${
+                        o.winRate >= 50 ? "text-emerald-300" : "text-amber-300"
+                      }`}
+                    >
+                      {o.winRate}%
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </section>
+      ) : (
+        standaloneSummary &&
+        standaloneSummary.recent_matches.length > 0 && (
+          <section className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 shadow-lg space-y-2.5">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-emerald-400" />
+              <h3 className="text-sm font-bold text-white">My Recent Matches</h3>
+            </div>
+            <div className="space-y-1.5">
+              {standaloneSummary.recent_matches.map((rm) => (
+                <div
+                  key={rm.id}
+                  className="flex items-center justify-between text-xs rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`font-bold px-2 py-0.5 rounded-full text-[10px] ${
+                        rm.won
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : "bg-rose-500/20 text-rose-300"
+                      }`}
+                    >
+                      {rm.won ? "WIN" : "LOSS"} {rm.score_a}-{rm.score_b}
+                    </span>
+                    <span className="text-slate-300 truncate">
+                      vs {rm.opponent_summary}
+                    </span>
                   </div>
                   <span
                     className={`font-mono font-bold ${
-                      o.winRate >= 50 ? "text-emerald-300" : "text-amber-300"
+                      rm.rating_delta >= 0 ? "text-emerald-300" : "text-rose-300"
                     }`}
                   >
-                    {o.winRate}%
+                    {rm.rating_delta >= 0 ? "+" : ""}
+                    {rm.rating_delta.toFixed(2)}
                   </span>
                 </div>
-              ))
-            )}
-          </div>
-        )}
-      </section>
+              ))}
+            </div>
+          </section>
+        )
+      )}
     </div>
   );
 }

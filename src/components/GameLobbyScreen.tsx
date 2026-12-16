@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRight, KeyRound, PlusCircle, Sparkles } from "lucide-react";
+import { ArrowRight, KeyRound, PlusCircle, Sparkles, UserCircle2 } from "lucide-react";
 import type { Group } from "@/lib/types";
 import { AnimatedTimeSelector, AnimatedVenueSelector } from "./AnimatedControls";
 
@@ -14,6 +14,10 @@ interface Props {
   onHosted: (group: Group) => Promise<void>;
   canCancel?: boolean;
   onCancel?: () => void;
+  embedded?: boolean;
+  defaultHostName?: string;
+  defaultHostAvatar?: string;
+  onOpenMyHub?: () => void;
 }
 
 export function GameLobbyScreen({
@@ -21,12 +25,16 @@ export function GameLobbyScreen({
   onHosted,
   canCancel,
   onCancel,
+  embedded,
+  defaultHostName,
+  defaultHostAvatar,
+  onOpenMyHub,
 }: Props) {
   const [mode, setMode] = useState<"join" | "host">("join");
   const [joinCode, setJoinCode] = useState("");
   const [groupName, setGroupName] = useState("");
-  const [hostName, setHostName] = useState("");
-  const [hostAvatar, setHostAvatar] = useState("👑");
+  const [hostName, setHostName] = useState(defaultHostName || "");
+  const [hostAvatar, setHostAvatar] = useState(defaultHostAvatar || "👑");
   const [hostPin, setHostPin] = useState("");
   const [defaultVenue, setDefaultVenue] = useState("Vision Arena");
   const [defaultTime, setDefaultTime] = useState("18:30");
@@ -98,7 +106,7 @@ export function GameLobbyScreen({
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 court-grid">
+    <div className={embedded ? "flex items-center justify-center py-2" : "min-h-screen flex items-center justify-center p-4 court-grid"}>
       <div className="w-full max-w-md rounded-3xl bg-slate-900/95 border border-slate-800 shadow-2xl overflow-hidden">
         <div className="bg-gradient-to-br from-emerald-950 via-slate-900 to-slate-900 px-6 py-5 border-b border-emerald-500/20 text-center space-y-1.5">
           <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-emerald-500 to-lime-400 flex items-center justify-center text-2xl shadow-lg shadow-emerald-500/20">
@@ -279,6 +287,17 @@ export function GameLobbyScreen({
                 {loading ? "Generating 6-Char ID..." : "Create Game & Generate ID"}
               </button>
             </form>
+          )}
+
+          {onOpenMyHub && (
+            <button
+              type="button"
+              onClick={onOpenMyHub}
+              className="w-full py-2.5 px-3 rounded-2xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-sky-300 flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <UserCircle2 className="w-4 h-4" />
+              Open My Personal Hub, Player ID &amp; Friends →
+            </button>
           )}
 
           {canCancel && onCancel && (

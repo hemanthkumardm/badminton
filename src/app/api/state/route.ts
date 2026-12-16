@@ -10,12 +10,15 @@ export async function GET(request: NextRequest) {
     const groupId = cookieStore.get(GROUP_COOKIE)?.value ?? null;
     const playerId = cookieStore.get(PLAYER_COOKIE)?.value ?? null;
 
-    // First-time visitor with no group cookie and no invite code -> show Host/Join Game Lobby
+    const store = getStore();
+
+    // Visitor with no active group cookie and no invite code -> return Lobby + Standalone My Hub state
     if (!inviteCode && !groupId) {
-      return Response.json({ needsGroup: true });
+      const hubState = await store.getHubOnlyState(playerId);
+      return Response.json(hubState);
     }
 
-    const state = await getStore().getDashboardState({
+    const state = await store.getDashboardState({
       groupId,
       playerId,
       inviteCode,
@@ -28,10 +31,39 @@ export async function GET(request: NextRequest) {
           { status: 404 }
         );
       }
-      // Stale cookie pointing to a deleted group
+      // Stale group cookie pointing to a deleted group -> keep standalone player cookie intact
       cookieStore.delete(GROUP_COOKIE);
-      cookieStore.delete(PLAYER_COOKIE);
-      return Response.json({ needsGroup: true });
+      const hubState = await store.getHubOnlyState(playerId);
+      return Response.json(hubState);
+    }
+
+    if (inviteCode && playerId) {
+      // Auto-link signed-in standalone player into invited group on visit
+      try {
+        const joined = await store.joinGroupWithExistingPlayer({
+          groupId: state.group.id,
+          existingPlayerId: playerId,
+        });
+        if (joined.id !== state.currentPlayer?.id) {
+          cookieStore.set(PLAYER_COOKIE, joined.id, {
+            path: "/",
+            maxAge: 60 * 60 * 24 * 365,
+          });
+          const refreshed = await store.getDashboardState({
+            groupId: state.group.id,
+            playerId: joined.id,
+          });
+          if (refreshed) {
+            cookieStore.set(GROUP_COOKIE, refreshed.group.id, {
+              path: "/",
+              maxAge: 60 * 60 * 24 * 365,
+            });
+            return Response.json(refreshed);
+          }
+        }
+      } catch {
+        // Standalone profile may not exist yet for legacy cookie
+      }
     }
 
     if (inviteCode) {

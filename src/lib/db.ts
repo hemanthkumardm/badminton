@@ -226,17 +226,30 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS standalone_players (
+      id TEXT PRIMARY KEY,
+      player_code TEXT NOT NULL DEFAULT '',
+      name TEXT NOT NULL,
+      avatar TEXT NOT NULL DEFAULT '🏸',
+      skill_tier INTEGER NOT NULL DEFAULT 2,
+      singles_rating REAL NOT NULL DEFAULT 0.0,
+      doubles_rating REAL NOT NULL DEFAULT 0.0,
+      pin_hash TEXT NOT NULL,
+      home_group_id TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS friendships (
       id TEXT PRIMARY KEY,
-      owner_player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
-      friend_player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      owner_player_id TEXT NOT NULL,
+      friend_player_id TEXT NOT NULL,
       created_at TEXT NOT NULL,
       UNIQUE(owner_player_id, friend_player_id)
     );
 
     CREATE TABLE IF NOT EXISTS notifications (
       id TEXT PRIMARY KEY,
-      to_player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      to_player_id TEXT NOT NULL,
       from_player_id TEXT NOT NULL,
       from_player_code TEXT NOT NULL,
       from_name TEXT NOT NULL,

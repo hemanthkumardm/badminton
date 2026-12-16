@@ -27,11 +27,13 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      const existingPlayerId = cookieStore.get(PLAYER_COOKIE)?.value ?? null;
       const { group, playerId } = await store.createGroup({
         name,
         adminName,
         adminAvatar,
         adminPin,
+        existingPlayerId,
         defaultVenue: body.defaultVenue ? String(body.defaultVenue) : undefined,
         defaultTime: body.defaultTime ? String(body.defaultTime) : undefined,
         defaultCourts: body.defaultCourts ? Number(body.defaultCourts) : undefined,
@@ -47,7 +49,6 @@ export async function POST(request: NextRequest) {
 
     if (body.action === "leave") {
       cookieStore.delete(GROUP_COOKIE);
-      cookieStore.delete(PLAYER_COOKIE);
       return Response.json({ ok: true });
     }
 
@@ -61,7 +62,21 @@ export async function POST(request: NextRequest) {
         );
       }
       cookieStore.set(GROUP_COOKIE, group.id, { path: "/", maxAge: 60 * 60 * 24 * 365 });
-      cookieStore.delete(PLAYER_COOKIE);
+      const existingPlayerId = cookieStore.get(PLAYER_COOKIE)?.value;
+      if (existingPlayerId) {
+        try {
+          const joined = await store.joinGroupWithExistingPlayer({
+            groupId: group.id,
+            existingPlayerId,
+          });
+          cookieStore.set(PLAYER_COOKIE, joined.id, {
+            path: "/",
+            maxAge: 60 * 60 * 24 * 365,
+          });
+        } catch {
+          // Non-standalone or missing account; keep existing behavior via PlayerAuthModal
+        }
+      }
       return Response.json({ group });
     }
 

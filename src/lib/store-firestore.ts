@@ -162,6 +162,113 @@ async function upsertPlayerDirectoryFs(
   await db.collection("player_directory").doc(entry.player_code).set(entry);
 }
 
+async function fetchFriendsAndNotifsFs(
+  db: Firestore,
+  playerId: string
+): Promise<{ friends: FriendSummary[]; notifications: PlayerNotification[] }> {
+  const [friendsSnap, inboxSnap] = await Promise.all([
+    db
+      .collection("player_connections")
+      .doc(playerId)
+      .collection("friends")
+      .get(),
+    db
+      .collection("player_inbox")
+      .doc(playerId)
+      .collection("notifications")
+      .get(),
+  ]);
+
+  const notifications = inboxSnap.docs
+    .map((d) => d.data() as PlayerNotification)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, 30);
+
+  const friendMeta = friendsSnap.docs.map((d) => ({
+    friend_player_id: String(d.data().friend_player_id),
+    friend_player_code: String(d.data().friend_player_code),
+    added_at: String(d.data().added_at || ""),
+  }));
+
+  let friends: FriendSummary[] = [];
+  if (friendMeta.length > 0) {
+    const dirRefs = friendMeta
+      .filter((f) => f.friend_player_code)
+      .map((f) => db.collection("player_directory").doc(f.friend_player_code));
+    if (dirRefs.length > 0) {
+      const dirSnaps = await db.getAll(...dirRefs);
+      const dirByCode = new Map<string, Record<string, unknown>>();
+      for (const snap of dirSnaps) {
+        if (snap.exists) dirByCode.set(snap.id, snap.data()!);
+      }
+      friends = friendMeta
+        .map((meta) => {
+          const d = dirByCode.get(meta.friend_player_code);
+          if (!d) return null;
+          return {
+            player_id: String(d.player_id),
+            player_code: String(d.player_code),
+            group_id: String(d.group_id),
+            group_name: String(d.group_name),
+            name: String(d.name),
+            avatar: String(d.avatar || "🏸"),
+            singles_rating: Number(d.singles_rating ?? 0),
+            doubles_rating: Number(d.doubles_rating ?? 0),
+            matches_played: Number(d.matches_played ?? 0),
+            wins: Number(d.wins ?? 0),
+            losses: Number(d.losses ?? 0),
+            win_rate: Number(d.win_rate ?? 0),
+            current_streak: Number(d.current_streak ?? 0),
+            best_streak: Number(d.best_streak ?? 0),
+            added_at: meta.added_at,
+            recent_matches: Array.isArray(d.recent_matches)
+              ? (d.recent_matches as FriendSummary["recent_matches"])
+              : [],
+          } satisfies FriendSummary;
+        })
+        .filter((f): f is FriendSummary => f !== null);
+    }
+  }
+
+  return { friends, notifications };
+}
+
+async function syncStandaloneAccountFs(
+  db: Firestore,
+  account: {
+    id: string;
+    player_code: string;
+    name: string;
+    avatar: string;
+    skill_tier: number;
+    singles_rating: number;
+    doubles_rating: number;
+    pin_hash: string | null;
+    home_group_id?: string;
+    created_at: string;
+  }
+): Promise<void> {
+  if (!account.pin_hash || !account.player_code) return;
+  await db
+    .collection("standalone_players")
+    .doc(account.id)
+    .set(
+      {
+        id: account.id,
+        player_code: account.player_code,
+        name: account.name,
+        avatar: account.avatar,
+        skill_tier: account.skill_tier,
+        singles_rating: account.singles_rating,
+        doubles_rating: account.doubles_rating,
+        pin_hash: account.pin_hash,
+        home_group_id: account.home_group_id || "",
+        created_at: account.created_at,
+      },
+      { merge: true }
+    );
+}
+
 function docToPoll(data: Record<string, unknown>): Poll {
   return {
     id: String(data.id),
@@ -360,67 +467,9 @@ export const firestoreStore: BadmintonStore = {
     let friends: FriendSummary[] = [];
     let notifications: PlayerNotification[] = [];
     if (currentPlayer) {
-      const [friendsSnap, inboxSnap] = await Promise.all([
-        db
-          .collection("player_connections")
-          .doc(currentPlayer.id)
-          .collection("friends")
-          .get(),
-        db
-          .collection("player_inbox")
-          .doc(currentPlayer.id)
-          .collection("notifications")
-          .get(),
-      ]);
-
-      notifications = inboxSnap.docs
-        .map((d) => d.data() as PlayerNotification)
-        .sort((a, b) => b.created_at.localeCompare(a.created_at))
-        .slice(0, 30);
-
-      const friendMeta = friendsSnap.docs.map((d) => ({
-        friend_player_id: String(d.data().friend_player_id),
-        friend_player_code: String(d.data().friend_player_code),
-        added_at: String(d.data().added_at || ""),
-      }));
-      if (friendMeta.length > 0) {
-        const dirRefs = friendMeta
-          .filter((f) => f.friend_player_code)
-          .map((f) => db.collection("player_directory").doc(f.friend_player_code));
-        if (dirRefs.length > 0) {
-          const dirSnaps = await db.getAll(...dirRefs);
-          const dirByCode = new Map<string, Record<string, unknown>>();
-          for (const snap of dirSnaps) {
-            if (snap.exists) dirByCode.set(snap.id, snap.data()!);
-          }
-          friends = friendMeta
-            .map((meta) => {
-              const d = dirByCode.get(meta.friend_player_code);
-              if (!d) return null;
-              return {
-                player_id: String(d.player_id),
-                player_code: String(d.player_code),
-                group_id: String(d.group_id),
-                group_name: String(d.group_name),
-                name: String(d.name),
-                avatar: String(d.avatar || "🏸"),
-                singles_rating: Number(d.singles_rating ?? 0),
-                doubles_rating: Number(d.doubles_rating ?? 0),
-                matches_played: Number(d.matches_played ?? 0),
-                wins: Number(d.wins ?? 0),
-                losses: Number(d.losses ?? 0),
-                win_rate: Number(d.win_rate ?? 0),
-                current_streak: Number(d.current_streak ?? 0),
-                best_streak: Number(d.best_streak ?? 0),
-                added_at: meta.added_at,
-                recent_matches: Array.isArray(d.recent_matches)
-                  ? (d.recent_matches as FriendSummary["recent_matches"])
-                  : [],
-              } satisfies FriendSummary;
-            })
-            .filter((f): f is FriendSummary => f !== null);
-        }
-      }
+      const social = await fetchFriendsAndNotifsFs(db, currentPlayer.id);
+      friends = social.friends;
+      notifications = social.notifications;
     }
 
     return {
@@ -485,29 +534,42 @@ export const firestoreStore: BadmintonStore = {
     const groupRef = db.collection("groups").doc(groupId);
     await groupRef.set(groupData);
 
-    const playerId = newId("plr");
-    const playerCode = await generateUniquePlayerCodeFs(db);
+    const playerId = input.existingPlayerId || newId("plr");
+    let existingStandalone: Record<string, unknown> | null = null;
+    if (input.existingPlayerId) {
+      const sSnap = await db.collection("standalone_players").doc(playerId).get();
+      if (sSnap.exists) existingStandalone = sSnap.data()!;
+    }
+    const playerCode = existingStandalone?.player_code
+      ? String(existingStandalone.player_code)
+      : await generateUniquePlayerCodeFs(db);
     const adminPlayerRaw = {
       id: playerId,
       group_id: groupId,
       player_code: playerCode,
       name: input.adminName,
       avatar: input.adminAvatar || "⚡",
-      skill_tier: 2,
-      singles_rating: 0.0,
-      doubles_rating: 0.0,
+      skill_tier: existingStandalone ? Number(existingStandalone.skill_tier ?? 2) : 2,
+      singles_rating: existingStandalone ? Number(existingStandalone.singles_rating ?? 0) : 0.0,
+      doubles_rating: existingStandalone ? Number(existingStandalone.doubles_rating ?? 0) : 0.0,
       pin_hash: hashPin(input.adminPin),
       is_admin: true,
       is_guest: false,
       claimed: true,
-      created_at: now,
+      created_at: existingStandalone ? String(existingStandalone.created_at || now) : now,
     };
     await groupRef.collection("players").doc(playerId).set(adminPlayerRaw);
     const adminPlayer = docToPlayer(adminPlayerRaw);
-    await upsertPlayerDirectoryFs(
-      db,
-      buildDirectoryEntry(adminPlayer, groupData.name, [], [adminPlayer])
-    );
+    await Promise.all([
+      upsertPlayerDirectoryFs(
+        db,
+        buildDirectoryEntry(adminPlayer, groupData.name, [], [adminPlayer])
+      ),
+      syncStandaloneAccountFs(db, {
+        ...adminPlayerRaw,
+        home_group_id: groupId,
+      }),
+    ]);
 
     const group = docToGroup(groupData);
     await ensureTodayPollFs(db, group);
@@ -635,10 +697,16 @@ export const firestoreStore: BadmintonStore = {
     const createdPlayer = docToPlayer(playerData);
     const groupSnap = await db.collection("groups").doc(groupId).get();
     const gName = groupSnap.exists ? String(groupSnap.data()!.name) : "SmashClub";
-    await upsertPlayerDirectoryFs(
-      db,
-      buildDirectoryEntry(createdPlayer, gName, [], [createdPlayer])
-    );
+    await Promise.all([
+      upsertPlayerDirectoryFs(
+        db,
+        buildDirectoryEntry(createdPlayer, gName, [], [createdPlayer])
+      ),
+      syncStandaloneAccountFs(db, {
+        ...playerData,
+        home_group_id: groupId,
+      }),
+    ]);
     return createdPlayer;
   },
 
@@ -1171,12 +1239,22 @@ export const firestoreStore: BadmintonStore = {
       await Promise.all(
         allPlayers
           .filter((p) => participantSet.has(p.id) && p.player_code)
-          .map((p) =>
+          .flatMap((p) => [
             upsertPlayerDirectoryFs(
               db,
               buildDirectoryEntry(p, gName, allMatches, allPlayers, statMap.get(p.id))
-            )
-          )
+            ),
+            db
+              .collection("standalone_players")
+              .doc(p.id)
+              .set(
+                {
+                  singles_rating: p.singles_rating,
+                  doubles_rating: p.doubles_rating,
+                },
+                { merge: true }
+              ),
+          ])
       );
     }
 
@@ -1223,39 +1301,54 @@ export const firestoreStore: BadmintonStore = {
       throw new StoreException(400, "Enter a valid 6-character Player ID.");
     }
 
-    const [ownerGroupSnap, ownerPlayerSnap, dirSnap] = await Promise.all([
-      db.collection("groups").doc(ownerGroupId).get(),
-      db
-        .collection("groups")
-        .doc(ownerGroupId)
-        .collection("players")
-        .doc(ownerPlayerId)
-        .get(),
-      db.collection("player_directory").doc(code).get(),
-    ]);
-
-    if (!ownerGroupSnap.exists || !ownerPlayerSnap.exists) {
-      throw new StoreException(404, "Sign in with your player profile first.");
-    }
+    const dirSnap = await db.collection("player_directory").doc(code).get();
     if (!dirSnap.exists) {
       throw new StoreException(
         404,
-        `No player found with Player ID "${code}". Ask them to open SmashClub so their ID activates.`
+        `No player found with Player ID "${code}". Ask them to create a profile on SmashClub first.`
       );
     }
 
-    const owner = docToPlayer(ownerPlayerSnap.data()!);
-    const ownerGroup = docToGroup(ownerGroupSnap.data()!);
+    let owner: Player | null = null;
+    let ownerGroup: Group | null = null;
+    if (ownerGroupId) {
+      const [ownerGroupSnap, ownerPlayerSnap] = await Promise.all([
+        db.collection("groups").doc(ownerGroupId).get(),
+        db
+          .collection("groups")
+          .doc(ownerGroupId)
+          .collection("players")
+          .doc(ownerPlayerId)
+          .get(),
+      ]);
+      if (ownerGroupSnap.exists && ownerPlayerSnap.exists) {
+        owner = docToPlayer(ownerPlayerSnap.data()!);
+        ownerGroup = docToGroup(ownerGroupSnap.data()!);
+      }
+    }
+
+    if (!owner) {
+      const sSnap = await db.collection("standalone_players").doc(ownerPlayerId).get();
+      if (sSnap.exists) {
+        const s = sSnap.data()!;
+        owner = docToPlayer({ ...s, group_id: String(s.home_group_id || "") });
+      }
+    }
+
+    if (!owner) {
+      throw new StoreException(404, "Sign in with your player profile first.");
+    }
+
     const d = dirSnap.data()!;
     const targetPlayerId = String(d.player_id);
-    if (targetPlayerId === ownerPlayerId || code === owner.player_code) {
+    if (targetPlayerId === owner.id || code === owner.player_code) {
       throw new StoreException(400, "That is your own Player ID!");
     }
 
     const now = new Date().toISOString();
     const connRef = db
       .collection("player_connections")
-      .doc(ownerPlayerId)
+      .doc(owner.id)
       .collection("friends")
       .doc(targetPlayerId);
     const existingConn = await connRef.get();
@@ -1275,12 +1368,12 @@ export const firestoreStore: BadmintonStore = {
         from_player_code: owner.player_code,
         from_name: owner.name,
         from_avatar: owner.avatar,
-        group_id: ownerGroup.id,
-        group_name: ownerGroup.name,
-        invite_code: ownerGroup.invite_code,
+        group_id: ownerGroup?.id || "",
+        group_name: ownerGroup?.name || "SmashClub Player",
+        invite_code: ownerGroup?.invite_code || "",
         type: "friend_added",
         title: `${owner.avatar} ${owner.name} added you as a friend`,
-        message: `You can now send game invites to each other! Their Player ID is ${owner.player_code}.`,
+        message: `You can now view each other's ratings and send invites! Their Player ID is ${owner.player_code}.`,
         status: "unread",
         created_at: now,
       };
@@ -1403,10 +1496,12 @@ export const firestoreStore: BadmintonStore = {
     let joinedPlayerId = playerId;
     const sameIdSnap = await targetGroupRef.collection("players").doc(playerId).get();
     if (!sameIdSnap.exists) {
-      // Recipient is from another group; find by name or clone profile cleanly into target group
       const targetPlayersSnap = await targetGroupRef.collection("players").get();
       let sourceData: Record<string, unknown> | null = null;
-      if (currentGroupId) {
+      const standaloneSnap = await db.collection("standalone_players").doc(playerId).get();
+      if (standaloneSnap.exists) {
+        sourceData = standaloneSnap.data()!;
+      } else if (currentGroupId) {
         const curSnap = await db
           .collection("groups")
           .doc(currentGroupId)
@@ -1423,31 +1518,32 @@ export const firestoreStore: BadmintonStore = {
       if (existingByName) {
         joinedPlayerId = existingByName.id;
       } else {
-        const newPlrId = newId("plr");
-        const code = await generateUniquePlayerCodeFs(db);
+        const code = sourceData?.player_code
+          ? String(sourceData.player_code)
+          : await generateUniquePlayerCodeFs(db);
         const now = new Date().toISOString();
         const cloned = {
-          id: newPlrId,
+          id: playerId,
           group_id: targetGroup.id,
           player_code: code,
           name: recipientName,
           avatar: sourceData ? String(sourceData.avatar || "🏸") : "🏸",
           skill_tier: sourceData ? Number(sourceData.skill_tier ?? 2) : 2,
-          singles_rating: 0.0,
-          doubles_rating: 0.0,
+          singles_rating: sourceData ? Number(sourceData.singles_rating ?? 0) : 0.0,
+          doubles_rating: sourceData ? Number(sourceData.doubles_rating ?? 0) : 0.0,
           pin_hash: sourceData?.pin_hash ?? null,
           is_admin: false,
           is_guest: false,
           claimed: true,
-          created_at: now,
+          created_at: sourceData ? String(sourceData.created_at || now) : now,
         };
-        await targetGroupRef.collection("players").doc(newPlrId).set(cloned);
+        await targetGroupRef.collection("players").doc(playerId).set(cloned);
         const created = docToPlayer(cloned);
         await upsertPlayerDirectoryFs(
           db,
           buildDirectoryEntry(created, targetGroup.name, [], [created])
         );
-        joinedPlayerId = newPlrId;
+        joinedPlayerId = playerId;
       }
     }
 
@@ -1479,6 +1575,195 @@ export const firestoreStore: BadmintonStore = {
       groupId: targetGroup.id,
       joinedPlayerId,
     };
+  },
+
+  async getHubOnlyState(playerId) {
+    const db = await getDb();
+    if (!playerId) {
+      return {
+        needsGroup: true,
+        currentPlayer: null,
+        summary: null,
+        friends: [],
+        notifications: [],
+      };
+    }
+
+    const sSnap = await db.collection("standalone_players").doc(playerId).get();
+    if (!sSnap.exists) {
+      return {
+        needsGroup: true,
+        currentPlayer: null,
+        summary: null,
+        friends: [],
+        notifications: [],
+      };
+    }
+
+    const raw = sSnap.data()!;
+    const currentPlayer = docToPlayer({
+      ...raw,
+      group_id: String(raw.home_group_id || ""),
+      has_pin: true,
+      claimed: true,
+      is_admin: false,
+      is_guest: false,
+    });
+
+    const [{ friends, notifications }, dirSnap] = await Promise.all([
+      fetchFriendsAndNotifsFs(db, currentPlayer.id),
+      currentPlayer.player_code
+        ? db.collection("player_directory").doc(currentPlayer.player_code).get()
+        : Promise.resolve(null),
+    ]);
+
+    let summary: FriendSummary | null = null;
+    if (dirSnap && dirSnap.exists) {
+      const d = dirSnap.data()!;
+      summary = {
+        player_id: currentPlayer.id,
+        player_code: currentPlayer.player_code,
+        group_id: String(d.group_id || ""),
+        group_name: String(d.group_name || "SmashClub Player"),
+        name: currentPlayer.name,
+        avatar: currentPlayer.avatar,
+        singles_rating: Number(d.singles_rating ?? currentPlayer.singles_rating),
+        doubles_rating: Number(d.doubles_rating ?? currentPlayer.doubles_rating),
+        matches_played: Number(d.matches_played ?? 0),
+        wins: Number(d.wins ?? 0),
+        losses: Number(d.losses ?? 0),
+        win_rate: Number(d.win_rate ?? 0),
+        current_streak: Number(d.current_streak ?? 0),
+        best_streak: Number(d.best_streak ?? 0),
+        added_at: currentPlayer.created_at,
+        recent_matches: Array.isArray(d.recent_matches)
+          ? (d.recent_matches as FriendSummary["recent_matches"])
+          : [],
+      };
+    }
+
+    return {
+      needsGroup: true,
+      currentPlayer,
+      summary,
+      friends,
+      notifications,
+    };
+  },
+
+  async createStandalonePlayer({ name, avatar, skillTier, pin }) {
+    const db = await getDb();
+    const id = newId("plr");
+    const now = new Date().toISOString();
+    const playerCode = await generateUniquePlayerCodeFs(db);
+    const pinHash = hashPin(pin);
+    const raw = {
+      id,
+      group_id: "",
+      player_code: playerCode,
+      name,
+      avatar: avatar || "🏸",
+      skill_tier: skillTier,
+      singles_rating: 0.0,
+      doubles_rating: 0.0,
+      pin_hash: pinHash,
+      home_group_id: "",
+      is_admin: false,
+      is_guest: false,
+      claimed: true,
+      created_at: now,
+    };
+    const player = docToPlayer(raw);
+    await Promise.all([
+      db.collection("standalone_players").doc(id).set(raw),
+      upsertPlayerDirectoryFs(
+        db,
+        buildDirectoryEntry(player, "Independent Player", [], [player])
+      ),
+    ]);
+    return player;
+  },
+
+  async signInStandalonePlayer({ playerCode, pin }) {
+    const db = await getDb();
+    const code = playerCode.trim().toUpperCase();
+    const dirSnap = await db.collection("player_directory").doc(code).get();
+    if (!dirSnap.exists) {
+      throw new StoreException(404, `No player profile found for ID "${code}".`);
+    }
+    const d = dirSnap.data()!;
+    const playerId = String(d.player_id);
+    const sSnap = await db.collection("standalone_players").doc(playerId).get();
+    if (!sSnap.exists) {
+      throw new StoreException(
+        404,
+        "Account does not have a standalone 4-digit passcode yet."
+      );
+    }
+    const s = sSnap.data()!;
+    if (!s.pin_hash || hashPin(pin) !== s.pin_hash) {
+      throw new StoreException(403, "Incorrect 4-digit passcode.", true);
+    }
+    const homeGroupId = s.home_group_id ? String(s.home_group_id) : null;
+    return {
+      player: docToPlayer({
+        ...s,
+        group_id: homeGroupId || "",
+        claimed: true,
+      }),
+      homeGroupId,
+    };
+  },
+
+  async joinGroupWithExistingPlayer({ groupId, existingPlayerId }) {
+    const db = await getDb();
+    const [groupSnap, sSnap, sameIdSnap] = await Promise.all([
+      db.collection("groups").doc(groupId).get(),
+      db.collection("standalone_players").doc(existingPlayerId).get(),
+      db.collection("groups").doc(groupId).collection("players").doc(existingPlayerId).get(),
+    ]);
+    if (!groupSnap.exists) throw new StoreException(404, "Club / group not found");
+    if (sameIdSnap.exists) return docToPlayer(sameIdSnap.data()!);
+    if (!sSnap.exists) throw new StoreException(404, "Standalone player profile not found.");
+
+    const s = sSnap.data()!;
+    const group = docToGroup(groupSnap.data()!);
+    const existingSnap = await db.collection("groups").doc(groupId).collection("players").get();
+    const dupByName = existingSnap.docs.find(
+      (doc) => String(doc.data().name).toLowerCase() === String(s.name).toLowerCase()
+    );
+    if (dupByName) {
+      return docToPlayer(dupByName.data());
+    }
+
+    const playerRaw = {
+      id: existingPlayerId,
+      group_id: groupId,
+      player_code: String(s.player_code || (await generateUniquePlayerCodeFs(db))),
+      name: String(s.name),
+      avatar: String(s.avatar || "🏸"),
+      skill_tier: Number(s.skill_tier ?? 2),
+      singles_rating: Number(s.singles_rating ?? 0),
+      doubles_rating: Number(s.doubles_rating ?? 0),
+      pin_hash: s.pin_hash ?? null,
+      is_admin: false,
+      is_guest: false,
+      claimed: true,
+      created_at: String(s.created_at || new Date().toISOString()),
+    };
+    await db
+      .collection("groups")
+      .doc(groupId)
+      .collection("players")
+      .doc(existingPlayerId)
+      .set(playerRaw);
+
+    const created = docToPlayer(playerRaw);
+    await upsertPlayerDirectoryFs(
+      db,
+      buildDirectoryEntry(created, group.name, [], [created])
+    );
+    return created;
   },
 };
 
