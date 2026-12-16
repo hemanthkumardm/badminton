@@ -85,7 +85,7 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
         if (!active) return;
         setState(data);
         setErrorMsg(null);
-        if (!data.currentPlayer && inviteCode) {
+        if (!data.currentPlayer && (inviteCode || data.players.length === 0)) {
           setAuthModalOpen(true);
         }
       })

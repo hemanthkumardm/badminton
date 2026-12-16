@@ -45,9 +45,15 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
+      if (!isGuest && !/^\d{4}$/.test(pin)) {
+        return Response.json(
+          { error: "Please create a 4-digit passcode (e.g. 1234)." },
+          { status: 400 }
+        );
+      }
       if (pin && !/^\d{4}$/.test(pin)) {
         return Response.json(
-          { error: "Optional PIN must be 4 digits (e.g. 1234)." },
+          { error: "Passcode must be 4 digits (e.g. 1234)." },
           { status: 400 }
         );
       }

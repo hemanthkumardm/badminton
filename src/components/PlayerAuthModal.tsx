@@ -23,7 +23,10 @@ export function PlayerAuthModal({
   onClose,
   onSuccess,
 }: Props) {
-  const [tab, setTab] = useState<"claim" | "register" | "group">("claim");
+  const regularPlayers = players.filter((p) => !p.is_guest);
+  const [tab, setTab] = useState<"claim" | "register" | "group">(
+    regularPlayers.length === 0 ? "register" : "claim"
+  );
   const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null);
   const [pin, setPin] = useState("");
   const [newName, setNewName] = useState("");
@@ -40,8 +43,6 @@ export function PlayerAuthModal({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const regularPlayers = players.filter((p) => !p.is_guest);
 
   async function handleClaim(player: Player, pinValue: string) {
     setLoading(true);
@@ -222,8 +223,9 @@ export function PlayerAuthModal({
           {tab === "claim" && !selectedPlayer && (
             <div className="space-y-3">
               <p className="text-xs text-slate-400">
-                Tap your name to claim your profile on this phone. New players start at{" "}
-                <span className="text-emerald-300 font-semibold">0.00</span> rating.
+                {regularPlayers.length === 0
+                  ? "No players registered yet. Add yourself under New Player with a 4-digit passcode!"
+                  : "Tap your name and enter your 4-digit passcode. New players start at 0.00 rating."}
               </p>
               <div className="grid grid-cols-2 gap-2.5">
                 {regularPlayers.map((p) => (
@@ -386,25 +388,27 @@ export function PlayerAuthModal({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Optional 4-Digit PIN (Prevents family pranks!)
+                  4-Digit Passcode (Required)
                 </label>
                 <input
                   type="password"
+                  required
                   inputMode="numeric"
+                  minLength={4}
                   maxLength={4}
                   value={newPin}
                   onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
-                  placeholder="Leave blank for 1-tap access"
-                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400"
+                  placeholder="Enter 4 digits (e.g. 1234)"
+                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm font-mono tracking-[0.35em] text-white focus:outline-none focus:border-emerald-400"
                 />
               </div>
 
               <button
                 type="submit"
-                disabled={loading || !newName.trim()}
+                disabled={loading || !newName.trim() || newPin.length !== 4}
                 className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition disabled:opacity-50"
               >
-                {loading ? "Joining..." : "Join Family Club (Start at 0.00)"}
+                {loading ? "Joining..." : "Register & Join (Start at 0.00)"}
               </button>
             </form>
           )}

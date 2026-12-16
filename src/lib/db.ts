@@ -241,25 +241,6 @@ async function seedInitialGroupIfEmpty(client: Client) {
     ],
   });
 
-  const seedPlayers = [
-    { id: "plr_hemanth", name: "Hemanth", avatar: "⚡", tier: 2, admin: 1 },
-    { id: "plr_dad", name: "Dad", avatar: "🦁", tier: 2, admin: 1 },
-    { id: "plr_mom", name: "Mom", avatar: "🌟", tier: 2, admin: 0 },
-    { id: "plr_priya", name: "Priya", avatar: "🔥", tier: 2, admin: 0 },
-    { id: "plr_arjun", name: "Arjun", avatar: "🦊", tier: 2, admin: 0 },
-    { id: "plr_karthik", name: "Karthik", avatar: "🐼", tier: 1, admin: 0 },
-    { id: "plr_sneha", name: "Sneha", avatar: "🦋", tier: 2, admin: 0 },
-  ];
-
-  for (const p of seedPlayers) {
-    await client.execute({
-      sql: `INSERT OR IGNORE INTO players (
-        id, group_id, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, is_admin, is_guest, claimed, created_at
-      ) VALUES (?, ?, ?, ?, ?, 0.0, 0.0, NULL, ?, 0, 0, ?)`,
-      args: [p.id, groupId, p.name, p.avatar, p.tier, p.admin, now],
-    });
-  }
-
   const pollId = newId("poll");
   await client.execute({
     sql: `INSERT OR IGNORE INTO polls (
@@ -277,30 +258,6 @@ async function seedInitialGroupIfEmpty(client: Client) {
       now,
     ],
   });
-
-  const createdPoll = await queryOne(
-    client,
-    "SELECT id FROM polls WHERE group_id = ? AND poll_date = ?",
-    [groupId, today]
-  );
-  const actualPollId = String(createdPoll?.id ?? pollId);
-
-  const seedVotes = [
-    { playerId: "plr_hemanth", status: "in", time: "18:30", shuttles: 1 },
-    { playerId: "plr_dad", status: "in", time: "18:30", shuttles: 0 },
-    { playerId: "plr_priya", status: "in", time: "18:30", shuttles: 0 },
-    { playerId: "plr_arjun", status: "in", time: "19:00", shuttles: 0 },
-    { playerId: "plr_sneha", status: "in", time: "18:30", shuttles: 0 },
-    { playerId: "plr_karthik", status: "maybe", time: "19:00", shuttles: 0 },
-  ];
-
-  for (const v of seedVotes) {
-    await client.execute({
-      sql: `INSERT OR IGNORE INTO poll_votes (id, poll_id, player_id, status, preferred_time, bringing_shuttles, note, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, '', ?)`,
-      args: [newId("vote"), actualPollId, v.playerId, v.status, v.time, v.shuttles, now],
-    });
-  }
 }
 
 export function mapGroup(row: Record<string, unknown>): Group {

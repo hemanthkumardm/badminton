@@ -92,36 +92,8 @@ async function seedDefaultGroupIfEmpty(db: Firestore): Promise<void> {
     created_at: now,
   });
 
-  const seedPlayers = [
-    { id: "plr_hemanth", name: "Hemanth", avatar: "⚡", tier: 2, admin: true },
-    { id: "plr_dad", name: "Dad", avatar: "🦁", tier: 2, admin: true },
-    { id: "plr_mom", name: "Mom", avatar: "🌟", tier: 2, admin: false },
-    { id: "plr_priya", name: "Priya", avatar: "🔥", tier: 2, admin: false },
-    { id: "plr_arjun", name: "Arjun", avatar: "🦊", tier: 2, admin: false },
-    { id: "plr_karthik", name: "Karthik", avatar: "🐼", tier: 1, admin: false },
-    { id: "plr_sneha", name: "Sneha", avatar: "🦋", tier: 2, admin: false },
-  ];
-
-  const batch = db.batch();
-  for (const p of seedPlayers) {
-    batch.set(groupRef.collection("players").doc(p.id), {
-      id: p.id,
-      group_id: groupId,
-      name: p.name,
-      avatar: p.avatar,
-      skill_tier: p.tier,
-      singles_rating: 0.0,
-      doubles_rating: 0.0,
-      pin_hash: null,
-      is_admin: p.admin,
-      is_guest: false,
-      claimed: false,
-      created_at: now,
-    });
-  }
-
   const pollRef = groupRef.collection("polls").doc(today);
-  batch.set(pollRef, {
+  await pollRef.set({
     id: `poll_${today}`,
     group_id: groupId,
     poll_date: today,
@@ -133,30 +105,6 @@ async function seedDefaultGroupIfEmpty(db: Firestore): Promise<void> {
     reminder_note: "Bring water & extra shuttles!",
     created_at: now,
   });
-
-  const seedVotes = [
-    { playerId: "plr_hemanth", status: "in", time: "18:30", shuttles: true },
-    { playerId: "plr_dad", status: "in", time: "18:30", shuttles: false },
-    { playerId: "plr_priya", status: "in", time: "18:30", shuttles: false },
-    { playerId: "plr_arjun", status: "in", time: "19:00", shuttles: false },
-    { playerId: "plr_sneha", status: "in", time: "18:30", shuttles: false },
-    { playerId: "plr_karthik", status: "maybe", time: "19:00", shuttles: false },
-  ];
-
-  for (const v of seedVotes) {
-    batch.set(pollRef.collection("votes").doc(v.playerId), {
-      id: `vote_${v.playerId}`,
-      poll_id: `poll_${today}`,
-      player_id: v.playerId,
-      status: v.status,
-      preferred_time: v.time,
-      bringing_shuttles: v.shuttles,
-      note: "",
-      updated_at: now,
-    });
-  }
-
-  await batch.commit();
 }
 
 function docToGroup(data: Record<string, unknown>): Group {
