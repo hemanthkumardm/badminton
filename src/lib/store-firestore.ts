@@ -116,7 +116,7 @@ function docToGroup(data: Record<string, unknown>): Group {
     time_options: Array.isArray(data.time_options)
       ? (data.time_options as string[])
       : JSON.parse(String(data.time_options || "[]")),
-    default_venue: String(data.default_venue || "Indoor Arena"),
+    default_venue: String(data.default_venue || "Vision Arena"),
     venue_options: Array.isArray(data.venue_options)
       ? (data.venue_options as string[])
       : DEFAULT_VENUE_OPTIONS,
@@ -159,7 +159,7 @@ function docToPoll(data: Record<string, unknown>): Poll {
     time_options: Array.isArray(data.time_options)
       ? (data.time_options as string[])
       : [],
-    venue: String(data.venue || "Indoor Arena"),
+    venue: String(data.venue || "Vision Arena"),
     court_number: Number(data.court_number ?? 1),
     courts_available: Number(data.courts_available ?? 1),
     status: (data.status as Poll["status"]) || "open",
@@ -375,7 +375,7 @@ export const firestoreStore: BadmintonStore = {
       invite_code_upper: inviteCode,
       default_time: input.defaultTime || "18:30",
       time_options: timeOptions,
-      default_venue: "Indoor Arena",
+      default_venue: "Vision Arena",
       venue_options: DEFAULT_VENUE_OPTIONS,
       default_courts: input.defaultCourts || 1,
       default_target_points: input.defaultTargetPoints || 21,
@@ -433,7 +433,7 @@ export const firestoreStore: BadmintonStore = {
       .update({
         name: (input.name || group.name).trim(),
         default_time: input.defaultTime || group.default_time,
-        default_venue: chosenVenue || "Indoor Arena",
+        default_venue: chosenVenue || "Vision Arena",
         venue_options: nextVenues,
         default_courts: Math.max(
           1,

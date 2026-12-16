@@ -44,11 +44,11 @@ export function ClubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
   // Settings form
   const [gName, setGName] = useState(group.name);
   const [gTime, setGTime] = useState(group.default_time);
-  const [gVenue, setGVenue] = useState(group.default_venue || "Indoor Arena");
+  const [gVenue, setGVenue] = useState(group.default_venue || "Vision Arena");
   const [gVenues, setGVenues] = useState<string[]>(
     group.venue_options?.length
       ? group.venue_options
-      : ["Home Court", "Indoor Arena", "Community Hall", "Sports Club"]
+      : ["Vision Arena", "Vanasiri", "BBMP", "JP"]
   );
   const [gCourts, setGCourts] = useState(group.default_courts);
   const [gTarget, setGTarget] = useState(group.default_target_points);

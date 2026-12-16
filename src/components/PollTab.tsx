@@ -341,7 +341,7 @@ export function PollTab({
             </div>
             <AnimatedVenueSelector
               value={poll.venue || group.default_venue}
-              options={group.venue_options || ["Home Court", "Indoor Arena", "Community Hall", "Sports Club"]}
+              options={group.venue_options || ["Vision Arena", "Vanasiri", "BBMP", "JP"]}
               onChange={(venue) => handleVenueUpdate({ venue })}
               onAddVenue={(addVenueOption) =>
                 handleVenueUpdate({ venue: addVenueOption, addVenueOption })

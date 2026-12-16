@@ -72,7 +72,7 @@ export const libsqlStore: BadmintonStore = {
         id, name, invite_code, default_time, time_options, default_venue, venue_options, default_courts,
         default_target_points, win_points, close_loss_points, close_loss_margin,
         attendance_points, upset_bonus, rating_k_factor, created_at
-      ) VALUES (?, ?, ?, ?, ?, 'Indoor Arena', ?, ?, ?, 3, 1, 3, 1, 1, 0.30, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, 'Vision Arena', ?, ?, ?, 3, 1, 3, 1, 1, 0.30, ?)`,
       args: [
         groupId,
         input.name,
@@ -126,7 +126,7 @@ export const libsqlStore: BadmintonStore = {
       args: [
         (input.name || group.name).trim(),
         input.defaultTime || group.default_time,
-        chosenVenue || "Indoor Arena",
+        chosenVenue || "Vision Arena",
         JSON.stringify(nextVenues),
         Math.max(1, Math.min(6, Number(input.defaultCourts ?? group.default_courts))),
         [11, 15, 21].includes(Number(input.defaultTargetPoints))

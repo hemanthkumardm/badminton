@@ -14,11 +14,12 @@ export function formatTime12h(hhmm: string): string {
 
 export function venueIcon(name: string): string {
   const lower = name.toLowerCase();
+  if (lower.includes("vision") || lower.includes("arena") || lower.includes("indoor"))
+    return "🏟️";
+  if (lower.includes("vanasiri")) return "🏸";
+  if (lower.includes("bbmp")) return "🏛️";
+  if (lower === "jp" || lower.includes("jp ")) return "🎾";
   if (lower.includes("home") || lower.includes("backyard")) return "🏠";
-  if (lower.includes("arena") || lower.includes("indoor")) return "🏟️";
-  if (lower.includes("hall") || lower.includes("school") || lower.includes("community"))
-    return "🏫";
-  if (lower.includes("club") || lower.includes("sport")) return "🎾";
   return "📍";
 }
 
