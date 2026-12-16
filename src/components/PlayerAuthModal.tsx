@@ -13,6 +13,7 @@ interface Props {
   canClose: boolean;
   onClose: () => void;
   onSuccess: () => Promise<void>;
+  onHosted?: (group: Group) => void;
 }
 
 export function PlayerAuthModal({
@@ -22,6 +23,7 @@ export function PlayerAuthModal({
   canClose,
   onClose,
   onSuccess,
+  onHosted,
 }: Props) {
   const regularPlayers = players.filter((p) => !p.is_guest);
   const [tab, setTab] = useState<"claim" | "register" | "group">(
@@ -40,6 +42,7 @@ export function PlayerAuthModal({
   const [groupName, setGroupName] = useState("");
   const [adminName, setAdminName] = useState("");
   const [adminAvatar, setAdminAvatar] = useState("👑");
+  const [adminPin, setAdminPin] = useState("");
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -122,6 +125,7 @@ export function PlayerAuthModal({
                 name: groupName,
                 adminName,
                 adminAvatar,
+                adminPin,
               }
         ),
       });
@@ -132,6 +136,7 @@ export function PlayerAuthModal({
       }
       await onSuccess();
       if (groupMode === "create") {
+        onHosted?.(data.group);
         onClose();
       } else {
         setTab("claim");
@@ -443,22 +448,25 @@ export function PlayerAuthModal({
               {groupMode === "join" ? (
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Family Invite Code
+                    6-Character Game ID
                   </label>
                   <input
                     type="text"
                     required
+                    maxLength={6}
                     value={joinCode}
-                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    placeholder="e.g. FAMILY"
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm font-mono uppercase tracking-wider text-white focus:outline-none focus:border-emerald-400"
+                    onChange={(e) =>
+                      setJoinCode(e.target.value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase())
+                    }
+                    placeholder="e.g. K7M9P2"
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm font-mono uppercase tracking-[0.3em] text-white focus:outline-none focus:border-emerald-400"
                   />
                 </div>
               ) : (
                 <>
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Family Group Name
+                      Game / Group Name
                     </label>
                     <input
                       type="text"
@@ -472,7 +480,7 @@ export function PlayerAuthModal({
                   <div className="grid grid-cols-3 gap-2">
                     <div className="col-span-2">
                       <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                        Your Name (Admin)
+                        Your Name (Host)
                       </label>
                       <input
                         type="text"
@@ -500,19 +508,39 @@ export function PlayerAuthModal({
                       </select>
                     </div>
                   </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Host 4-Digit Passcode (Required)
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      inputMode="numeric"
+                      minLength={4}
+                      maxLength={4}
+                      value={adminPin}
+                      onChange={(e) => setAdminPin(e.target.value.replace(/\D/g, ""))}
+                      placeholder="Enter 4 digits"
+                      className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm font-mono tracking-[0.35em] text-white focus:outline-none focus:border-emerald-400"
+                    />
+                  </div>
                 </>
               )}
 
               <button
                 type="submit"
-                disabled={loading}
-                className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition"
+                disabled={
+                  loading ||
+                  (groupMode === "create" &&
+                    (!groupName.trim() || !adminName.trim() || adminPin.length !== 4))
+                }
+                className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition disabled:opacity-50"
               >
                 {loading
                   ? "Working..."
                   : groupMode === "join"
-                  ? "Switch to Group"
-                  : "Create Family Group"}
+                  ? "Join with ID"
+                  : "Create Game & Generate 6-Char ID"}
               </button>
             </form>
           )}

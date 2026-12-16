@@ -13,9 +13,16 @@ export async function POST(request: NextRequest) {
       const name = String(body.name || "").trim();
       const adminName = String(body.adminName || "").trim();
       const adminAvatar = String(body.adminAvatar || "⚡").trim();
+      const adminPin = String(body.adminPin || "").trim();
       if (!name || !adminName) {
         return Response.json(
-          { error: "Group name and your name are required." },
+          { error: "Game/Group name and your name are required." },
+          { status: 400 }
+        );
+      }
+      if (!/^\d{4}$/.test(adminPin)) {
+        return Response.json(
+          { error: "Please create a 4-digit passcode for the host." },
           { status: 400 }
         );
       }
@@ -24,6 +31,8 @@ export async function POST(request: NextRequest) {
         name,
         adminName,
         adminAvatar,
+        adminPin,
+        defaultVenue: body.defaultVenue ? String(body.defaultVenue) : undefined,
         defaultTime: body.defaultTime ? String(body.defaultTime) : undefined,
         defaultCourts: body.defaultCourts ? Number(body.defaultCourts) : undefined,
         defaultTargetPoints: body.defaultTargetPoints
@@ -34,6 +43,12 @@ export async function POST(request: NextRequest) {
       cookieStore.set(GROUP_COOKIE, group.id, { path: "/", maxAge: 60 * 60 * 24 * 365 });
       cookieStore.set(PLAYER_COOKIE, playerId, { path: "/", maxAge: 60 * 60 * 24 * 365 });
       return Response.json({ group, playerId }, { status: 201 });
+    }
+
+    if (body.action === "leave") {
+      cookieStore.delete(GROUP_COOKIE);
+      cookieStore.delete(PLAYER_COOKIE);
+      return Response.json({ ok: true });
     }
 
     if (body.action === "join_code") {

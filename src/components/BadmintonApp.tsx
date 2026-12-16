@@ -4,7 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   CalendarCheck,
+  Copy,
   Download,
+  KeyRound,
+  MessageCircle,
   RefreshCw,
   Settings,
   Swords,
@@ -12,9 +15,10 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
-import type { DashboardState } from "@/lib/types";
+import type { DashboardState, Group } from "@/lib/types";
 import { ClubTab } from "./ClubTab";
 import { CourtTab } from "./CourtTab";
+import { GameLobbyScreen } from "./GameLobbyScreen";
 import { LeaderboardTab } from "./LeaderboardTab";
 import { PlayerAuthModal } from "./PlayerAuthModal";
 import { PollTab } from "./PollTab";
@@ -28,6 +32,9 @@ interface BeforeInstallPromptEvent extends Event {
 
 export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
   const [state, setState] = useState<DashboardState | null>(null);
+  const [needsGroup, setNeedsGroup] = useState(false);
+  const [showGameLobby, setShowGameLobby] = useState(false);
+  const [createdGroup, setCreatedGroup] = useState<Group | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabId>("poll");
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -52,13 +59,20 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
       const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        setErrorMsg(d.error || "Could not load family group.");
+        setErrorMsg(d.error || "Could not load game.");
         return;
       }
-      const data: DashboardState = await res.json();
+      const data = (await res.json()) as DashboardState & { needsGroup?: boolean };
+      if (data.needsGroup) {
+        setNeedsGroup(true);
+        setState(null);
+        setErrorMsg(null);
+        return;
+      }
+      setNeedsGroup(false);
       setState(data);
       setErrorMsg(null);
-      if (!data.currentPlayer && inviteCode) {
+      if (!data.currentPlayer && (inviteCode || data.players.length === 0)) {
         setAuthModalOpen(true);
       }
     } catch {
@@ -81,8 +95,15 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
           if (active) setErrorMsg(d.error || "Could not load family group.");
           return;
         }
-        const data: DashboardState = await res.json();
+        const data = (await res.json()) as DashboardState & { needsGroup?: boolean };
         if (!active) return;
+        if (data.needsGroup) {
+          setNeedsGroup(true);
+          setState(null);
+          setErrorMsg(null);
+          return;
+        }
+        setNeedsGroup(false);
         setState(data);
         setErrorMsg(null);
         if (!data.currentPlayer && (inviteCode || data.players.length === 0)) {
@@ -145,21 +166,52 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
     );
   }
 
+  if (needsGroup || showGameLobby) {
+    return (
+      <GameLobbyScreen
+        canCancel={Boolean(state) && showGameLobby}
+        onCancel={() => setShowGameLobby(false)}
+        onJoined={async () => {
+          setShowGameLobby(false);
+          setNeedsGroup(false);
+          await fetchState();
+        }}
+        onHosted={async (newGroup) => {
+          setShowGameLobby(false);
+          setNeedsGroup(false);
+          setCreatedGroup(newGroup);
+          await fetchState();
+        }}
+      />
+    );
+  }
+
   if (errorMsg || !state) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6 court-grid">
         <div className="max-w-sm w-full rounded-3xl bg-slate-900 border border-slate-800 p-6 text-center space-y-3">
           <div className="text-3xl">🏸</div>
-          <h1 className="text-lg font-bold text-white">Group Not Found</h1>
+          <h1 className="text-lg font-bold text-white">Game Not Found</h1>
           <p className="text-xs text-slate-400">
-            {errorMsg || "Check your invite code and try again."}
+            {errorMsg || "Check your 6-character Game ID and try again."}
           </p>
-          <Link
-            href="/"
-            className="inline-block px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs"
-          >
-            Go to Home Club
-          </Link>
+          <div className="flex gap-2 justify-center">
+            <button
+              onClick={() => {
+                setErrorMsg(null);
+                setShowGameLobby(true);
+              }}
+              className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs"
+            >
+              Join or Host Game
+            </button>
+            <Link
+              href="/"
+              className="px-4 py-2 rounded-xl bg-slate-800 text-slate-200 font-bold text-xs"
+            >
+              Home
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -183,10 +235,19 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
               <h1 className="text-sm font-extrabold text-white truncate">
                 {state.group.name}
               </h1>
-              <p className="text-[11px] text-slate-400">
-                Code <span className="font-mono text-emerald-300">{state.group.invite_code}</span> ·{" "}
-                {inCount} In Today
-              </p>
+              <button
+                type="button"
+                onClick={() => setShowGameLobby(true)}
+                className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1 transition"
+                title="Switch or Host New Game"
+              >
+                <KeyRound className="w-3 h-3 text-emerald-400" />
+                ID{" "}
+                <span className="font-mono font-bold text-emerald-300">
+                  {state.group.invite_code}
+                </span>{" "}
+                · {inCount} In · <span className="underline">Switch</span>
+              </button>
             </div>
           </div>
 
@@ -289,6 +350,7 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
             state={state}
             onRefresh={fetchState}
             onOpenAuth={() => setAuthModalOpen(true)}
+            onOpenGameLobby={() => setShowGameLobby(true)}
             notify={notify}
           />
         )}
@@ -352,7 +414,70 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
           canClose={true}
           onClose={() => setAuthModalOpen(false)}
           onSuccess={fetchState}
+          onHosted={(newGroup) => setCreatedGroup(newGroup)}
         />
+      )}
+
+      {/* Newly Hosted 6-Char Game ID Celebration Card */}
+      {createdGroup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm rounded-3xl bg-slate-900 border border-emerald-500/40 p-6 text-center space-y-4 shadow-2xl">
+            <div className="text-4xl">🎉</div>
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                Game Created
+              </p>
+              <h2 className="text-lg font-extrabold text-white mt-0.5">
+                {createdGroup.name}
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Share this 6-character Game ID so players can join your group:
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-slate-950 border border-emerald-500/40 py-4 px-3">
+              <div className="text-3xl font-mono font-black tracking-[0.35em] text-lime-300">
+                {createdGroup.invite_code}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(createdGroup.invite_code);
+                  notify(`Copied Game ID ${createdGroup.invite_code}`);
+                }}
+                className="py-2.5 px-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white flex items-center justify-center gap-1.5"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Copy ID
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const link = `${window.location.origin}/join/${createdGroup.invite_code}`;
+                  const msg = encodeURIComponent(
+                    `🏸 Join *${createdGroup.name}* on SmashFam!\nGame ID: *${createdGroup.invite_code}*\n👉 Tap to join & register: ${link}`
+                  );
+                  window.open(`https://wa.me/?text=${msg}`, "_blank");
+                }}
+                className="py-2.5 px-3 rounded-2xl bg-[#25D366]/20 border border-[#25D366]/40 text-xs font-bold text-[#4ade80] flex items-center justify-center gap-1.5"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                WhatsApp
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setCreatedGroup(null)}
+              className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-lime-400 text-slate-950 font-extrabold text-sm"
+            >
+              Enter Game Lobby →
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

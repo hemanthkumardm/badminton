@@ -22,10 +22,17 @@ interface Props {
   state: DashboardState;
   onRefresh: () => Promise<void>;
   onOpenAuth: () => void;
+  onOpenGameLobby: () => void;
   notify: (msg: string) => void;
 }
 
-export function ClubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
+export function ClubTab({
+  state,
+  onRefresh,
+  onOpenAuth,
+  onOpenGameLobby,
+  notify,
+}: Props) {
   const { group, players, currentPlayer, expenses } = state;
 
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
@@ -206,7 +213,7 @@ export function ClubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
             <div className="text-xs font-mono text-slate-300 break-all bg-slate-900 px-3 py-2 rounded-xl border border-slate-800">
               {inviteUrl}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 onClick={handleCopyInvite}
                 className="flex-1 py-2 px-3 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5"
@@ -218,6 +225,12 @@ export function ClubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
                 className="py-2 px-3 rounded-xl bg-slate-800 text-slate-200 text-xs font-bold flex items-center gap-1.5"
               >
                 <UserPlus className="w-3.5 h-3.5" /> Switch/Add
+              </button>
+              <button
+                onClick={onOpenGameLobby}
+                className="w-full py-2 px-3 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-lime-300 text-xs font-bold"
+              >
+                🔑 Join Another Game ID or Host New Game
               </button>
             </div>
           </div>

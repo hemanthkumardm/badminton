@@ -39,6 +39,8 @@ export interface BadmintonStore {
     name: string;
     adminName: string;
     adminAvatar: string;
+    adminPin: string;
+    defaultVenue?: string;
     defaultTime?: string;
     defaultCourts?: number;
     defaultTargetPoints?: number;

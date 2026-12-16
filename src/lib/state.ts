@@ -36,14 +36,10 @@ export async function resolveGroup(
     const row = await queryOne(db, "SELECT * FROM groups WHERE id = ?", [
       groupId,
     ]);
-    if (row) return mapGroup(row);
+    return row ? mapGroup(row) : null;
   }
 
-  const fallback = await queryOne(
-    db,
-    "SELECT * FROM groups ORDER BY created_at ASC LIMIT 1"
-  );
-  return fallback ? mapGroup(fallback) : null;
+  return null;
 }
 
 export async function getDashboardState(params: {

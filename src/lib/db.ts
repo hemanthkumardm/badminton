@@ -45,6 +45,16 @@ export function hashPin(pin: string): string {
   return crypto.createHash("sha256").update(`smash:${pin}`).digest("hex");
 }
 
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export function generateSixCharCode(): string {
+  let out = "";
+  for (let i = 0; i < 6; i++) {
+    out += CODE_ALPHABET[crypto.randomInt(0, CODE_ALPHABET.length)];
+  }
+  return out;
+}
+
 function createLibsqlClient(): Client {
   if (globalThis.__libsqlClient) {
     return globalThis.__libsqlClient;

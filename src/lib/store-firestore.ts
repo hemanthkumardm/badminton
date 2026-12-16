@@ -1,6 +1,6 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
-import { DEFAULT_VENUE_OPTIONS, getTodayDate, hashPin, mapGroup, newId } from "./db";
+import { DEFAULT_VENUE_OPTIONS, generateSixCharCode, getTodayDate, hashPin, mapGroup, newId } from "./db";
 import { buildLeaderboardAndDuos } from "./points";
 import { generateNextMatches } from "./rotation";
 import { checkMatchWinner, computeMatchRewards } from "./rules";
@@ -222,16 +222,6 @@ async function ensureTodayPollFs(db: Firestore, group: Group): Promise<Poll> {
   return poll;
 }
 
-function makeInviteCode(name: string): string {
-  const base = name
-    .replace(/[^a-zA-Z0-9]/g, "")
-    .toUpperCase()
-    .slice(0, 4)
-    .padEnd(4, "X");
-  const suffix = Math.floor(10 + Math.random() * 90);
-  return `${base}${suffix}`;
-}
-
 export const firestoreStore: BadmintonStore = {
   backendName: "firebase-firestore",
 
@@ -257,11 +247,10 @@ export const firestoreStore: BadmintonStore = {
 
     if (groupId) {
       const snap = await db.collection("groups").doc(groupId).get();
-      if (snap.exists) return docToGroup(snap.data()!);
+      return snap.exists ? docToGroup(snap.data()!) : null;
     }
 
-    const fallback = await db.collection("groups").limit(1).get();
-    return fallback.empty ? null : docToGroup(fallback.docs[0].data());
+    return null;
   },
 
   async getDashboardState({ groupId, playerId, inviteCode }) {
@@ -354,7 +343,7 @@ export const firestoreStore: BadmintonStore = {
     const db = await getDb();
     const now = new Date().toISOString();
     const groupId = newId("grp");
-    let inviteCode = makeInviteCode(input.name);
+    let inviteCode = generateSixCharCode();
     while (
       !(
         await db
@@ -364,10 +353,14 @@ export const firestoreStore: BadmintonStore = {
           .get()
       ).empty
     ) {
-      inviteCode = makeInviteCode(input.name);
+      inviteCode = generateSixCharCode();
     }
 
     const timeOptions = ["06:30", "07:00", "18:00", "18:30", "19:00", "19:30", "21:00"];
+    const chosenVenue = (input.defaultVenue || "Vision Arena").trim().slice(0, 40);
+    const venueOptions = DEFAULT_VENUE_OPTIONS.includes(chosenVenue)
+      ? DEFAULT_VENUE_OPTIONS
+      : [chosenVenue, ...DEFAULT_VENUE_OPTIONS];
     const groupData = {
       id: groupId,
       name: input.name,
@@ -375,8 +368,8 @@ export const firestoreStore: BadmintonStore = {
       invite_code_upper: inviteCode,
       default_time: input.defaultTime || "18:30",
       time_options: timeOptions,
-      default_venue: "Vision Arena",
-      venue_options: DEFAULT_VENUE_OPTIONS,
+      default_venue: chosenVenue,
+      venue_options: venueOptions,
       default_courts: input.defaultCourts || 1,
       default_target_points: input.defaultTargetPoints || 21,
       win_points: 3,
@@ -400,7 +393,7 @@ export const firestoreStore: BadmintonStore = {
       skill_tier: 2,
       singles_rating: 0.0,
       doubles_rating: 0.0,
-      pin_hash: null,
+      pin_hash: hashPin(input.adminPin),
       is_admin: true,
       is_guest: false,
       claimed: true,

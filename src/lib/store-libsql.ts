@@ -1,6 +1,7 @@
 import {
   DEFAULT_VENUE_OPTIONS,
   ensureTodayPoll,
+  generateSixCharCode,
   getDb,
   getTodayDate,
   hashPin,
@@ -21,16 +22,6 @@ import { StoreException, type BadmintonStore } from "./store-types";
 import type { Match } from "./types";
 
 void buildLeaderboardAndDuos;
-
-function makeInviteCode(name: string): string {
-  const base = name
-    .replace(/[^a-zA-Z0-9]/g, "")
-    .toUpperCase()
-    .slice(0, 4)
-    .padEnd(4, "X");
-  const suffix = Math.floor(10 + Math.random() * 90);
-  return `${base}${suffix}`;
-}
 
 export const libsqlStore: BadmintonStore = {
   backendName: "local-sqlite",
@@ -57,29 +48,34 @@ export const libsqlStore: BadmintonStore = {
     const db = await getDb();
     const now = new Date().toISOString();
     const groupId = newId("grp");
-    let inviteCode = makeInviteCode(input.name);
+    let inviteCode = generateSixCharCode();
     while (
       await queryOne(db, "SELECT 1 FROM groups WHERE invite_code = ?", [
         inviteCode,
       ])
     ) {
-      inviteCode = makeInviteCode(input.name);
+      inviteCode = generateSixCharCode();
     }
 
     const timeOptions = ["06:30", "07:00", "18:00", "18:30", "19:00", "19:30", "21:00"];
+    const chosenVenue = (input.defaultVenue || "Vision Arena").trim().slice(0, 40);
+    const venueOptions = DEFAULT_VENUE_OPTIONS.includes(chosenVenue)
+      ? DEFAULT_VENUE_OPTIONS
+      : [chosenVenue, ...DEFAULT_VENUE_OPTIONS];
     await db.execute({
       sql: `INSERT INTO groups (
         id, name, invite_code, default_time, time_options, default_venue, venue_options, default_courts,
         default_target_points, win_points, close_loss_points, close_loss_margin,
         attendance_points, upset_bonus, rating_k_factor, created_at
-      ) VALUES (?, ?, ?, ?, ?, 'Vision Arena', ?, ?, ?, 3, 1, 3, 1, 1, 0.30, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 3, 1, 3, 1, 1, 0.30, ?)`,
       args: [
         groupId,
         input.name,
         inviteCode,
         input.defaultTime || "18:30",
         JSON.stringify(timeOptions),
-        JSON.stringify(DEFAULT_VENUE_OPTIONS),
+        chosenVenue,
+        JSON.stringify(venueOptions),
         input.defaultCourts || 1,
         input.defaultTargetPoints || 21,
         now,
@@ -90,8 +86,15 @@ export const libsqlStore: BadmintonStore = {
     await db.execute({
       sql: `INSERT INTO players (
         id, group_id, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, is_admin, is_guest, claimed, created_at
-      ) VALUES (?, ?, ?, ?, 2, 0.0, 0.0, NULL, 1, 0, 1, ?)`,
-      args: [playerId, groupId, input.adminName, input.adminAvatar || "⚡", now],
+      ) VALUES (?, ?, ?, ?, 2, 0.0, 0.0, ?, 1, 0, 1, ?)`,
+      args: [
+        playerId,
+        groupId,
+        input.adminName,
+        input.adminAvatar || "⚡",
+        hashPin(input.adminPin),
+        now,
+      ],
     });
 
     const groupRow = await queryOne(db, "SELECT * FROM groups WHERE id = ?", [
