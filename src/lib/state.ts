@@ -1,5 +1,6 @@
 import {
   ensureTodayPoll,
+  generateSixCharCode,
   getDb,
   getTodayDate,
   mapExpense,
@@ -91,6 +92,22 @@ export async function getDashboardState(params: {
       ),
     ]);
 
+  for (const r of playerRows) {
+    if (!r.player_code) {
+      let code = generateSixCharCode();
+      while (
+        await queryOne(db, "SELECT 1 FROM players WHERE player_code = ?", [code])
+      ) {
+        code = generateSixCharCode();
+      }
+      r.player_code = code;
+      await db.execute({
+        sql: "UPDATE players SET player_code = ? WHERE id = ?",
+        args: [code, String(r.id)],
+      });
+    }
+  }
+
   const players = playerRows.map(mapPlayer);
   const currentPlayer = params.playerId
     ? players.find((p) => p.id === params.playerId) || null
@@ -131,5 +148,7 @@ export async function getDashboardState(params: {
     topDuos,
     recentLedger,
     expenses,
+    friends: [],
+    notifications: [],
   };
 }

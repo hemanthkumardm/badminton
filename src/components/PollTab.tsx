@@ -11,6 +11,7 @@ import {
   MapPin,
   MessageCircle,
   Plus,
+  Send,
   Sparkles,
   UserPlus,
 } from "lucide-react";
@@ -63,6 +64,7 @@ export function PollTab({
   const [guestName, setGuestName] = useState("");
   const [showGuestForm, setShowGuestForm] = useState(false);
   const [showVenuePicker, setShowVenuePicker] = useState(false);
+  const [invitedIds, setInvitedIds] = useState<Record<string, boolean>>({});
 
   const voteByPlayer = new Map(votes.map((v) => [v.player_id, v]));
   const inPlayers = players.filter((p) => voteByPlayer.get(p.id)?.status === "in");
@@ -566,6 +568,55 @@ export function PollTab({
             Calendar Alarm
           </a>
         </div>
+
+        {currentPlayer && state.friends.length > 0 && (
+          <div className="pt-2.5 border-t border-slate-800 space-y-2">
+            <div className="text-[11px] font-semibold text-slate-400">
+              In-App Friend Invites (tap to notify)
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {state.friends.map((f) => {
+                const alreadyIn = voteByPlayer.get(f.player_id)?.status === "in";
+                const sent = Boolean(invitedIds[f.player_id]);
+                return (
+                  <button
+                    key={f.player_id}
+                    type="button"
+                    disabled={alreadyIn || sent}
+                    onClick={async () => {
+                      const res = await fetch("/api/invites", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ toPlayerId: f.player_id }),
+                      });
+                      if (res.ok) {
+                        setInvitedIds((p) => ({ ...p, [f.player_id]: true }));
+                        notify(`Invited ${f.avatar} ${f.name} to play!`);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                      alreadyIn
+                        ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-300 opacity-75"
+                        : sent
+                        ? "bg-sky-500/15 border-sky-500/30 text-sky-200"
+                        : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-white"
+                    }`}
+                  >
+                    <span>{f.avatar}</span>
+                    <span>{f.name}</span>
+                    {alreadyIn ? (
+                      <Check className="w-3 h-3 text-emerald-400" />
+                    ) : sent ? (
+                      <span className="text-[10px] text-sky-300">Sent</span>
+                    ) : (
+                      <Send className="w-3 h-3 text-emerald-400" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Live Roster Breakdown */}

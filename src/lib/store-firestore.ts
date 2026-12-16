@@ -1,16 +1,19 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import { DEFAULT_VENUE_OPTIONS, generateSixCharCode, getTodayDate, hashPin, mapGroup, newId } from "./db";
+import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
 import { generateNextMatches } from "./rotation";
 import { checkMatchWinner, computeMatchRewards } from "./rules";
 import { StoreException, type BadmintonStore } from "./store-types";
 import type {
   Expense,
+  FriendSummary,
   Group,
   LedgerEntry,
   Match,
   Player,
+  PlayerNotification,
   Poll,
   PollVote,
 } from "./types";
@@ -136,6 +139,7 @@ function docToPlayer(data: Record<string, unknown>): Player {
   return {
     id: String(data.id),
     group_id: String(data.group_id),
+    player_code: String(data.player_code || ""),
     name: String(data.name),
     avatar: String(data.avatar || "🏸"),
     skill_tier: Number(data.skill_tier ?? 2),
@@ -147,6 +151,68 @@ function docToPlayer(data: Record<string, unknown>): Player {
     claimed: Boolean(data.claimed),
     created_at: String(data.created_at),
   };
+}
+
+function formatReadableTime(hhmm: string): string {
+  const parts = hhmm.split(":");
+  const h = Number(parts[0]);
+  const m = Number(parts[1] ?? 0);
+  if (Number.isNaN(h)) return hhmm;
+  const suffix = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+
+async function generateUniquePlayerCodeFs(db: Firestore): Promise<string> {
+  let code = generateSixCharCode();
+  for (let i = 0; i < 8; i++) {
+    const snap = await db.collection("player_directory").doc(code).get();
+    if (!snap.exists) return code;
+    code = generateSixCharCode();
+  }
+  return code;
+}
+
+function buildDirectoryEntry(
+  player: Player,
+  groupName: string,
+  matches: Match[],
+  allGroupPlayers: Player[],
+  stats?: {
+    matchesPlayed: number;
+    wins: number;
+    losses: number;
+    winRate: number;
+    currentStreak: number;
+    bestStreak: number;
+  }
+) {
+  return {
+    player_id: player.id,
+    player_code: player.player_code,
+    group_id: player.group_id,
+    group_name: groupName,
+    name: player.name,
+    avatar: player.avatar,
+    singles_rating: player.singles_rating,
+    doubles_rating: player.doubles_rating,
+    matches_played: stats?.matchesPlayed ?? 0,
+    wins: stats?.wins ?? 0,
+    losses: stats?.losses ?? 0,
+    win_rate: stats?.winRate ?? 0,
+    current_streak: stats?.currentStreak ?? 0,
+    best_streak: stats?.bestStreak ?? 0,
+    recent_matches: buildFriendRecentMatches(player.id, matches, allGroupPlayers),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+async function upsertPlayerDirectoryFs(
+  db: Firestore,
+  entry: ReturnType<typeof buildDirectoryEntry>
+): Promise<void> {
+  if (!entry.player_code) return;
+  await db.collection("player_directory").doc(entry.player_code).set(entry);
 }
 
 function docToPoll(data: Record<string, unknown>): Poll {
@@ -272,12 +338,20 @@ export const firestoreStore: BadmintonStore = {
         groupRef.collection("shuttle_bringers").get(),
       ]);
 
-    const players = playersSnap.docs
+    const rawPlayers = playersSnap.docs
       .map((d) => docToPlayer(d.data()))
       .sort((a, b) => {
         if (a.is_guest !== b.is_guest) return a.is_guest ? 1 : -1;
         return a.created_at.localeCompare(b.created_at);
       });
+
+    const playersNeedingCode = rawPlayers.filter((p) => !p.player_code);
+    for (const p of playersNeedingCode) {
+      const code = await generateUniquePlayerCodeFs(db);
+      p.player_code = code;
+      await groupRef.collection("players").doc(p.id).update({ player_code: code });
+    }
+    const players = rawPlayers;
 
     const currentPlayer = playerId
       ? players.find((p) => p.id === playerId) || null
@@ -309,6 +383,18 @@ export const firestoreStore: BadmintonStore = {
       shuttleBringers,
     });
 
+    if (playersNeedingCode.length > 0) {
+      const statMap = new Map(leaderboard.map((s) => [s.player.id, s]));
+      await Promise.all(
+        playersNeedingCode.map((p) =>
+          upsertPlayerDirectoryFs(
+            db,
+            buildDirectoryEntry(p, group.name, allMatches, players, statMap.get(p.id))
+          )
+        )
+      );
+    }
+
     const playerMap = new Map(players.map((p) => [p.id, p]));
     const recentLedger = ledger.slice(0, 20).map((l) => {
       const p = playerMap.get(l.player_id);
@@ -324,6 +410,72 @@ export const firestoreStore: BadmintonStore = {
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .slice(0, 30);
 
+    let friends: FriendSummary[] = [];
+    let notifications: PlayerNotification[] = [];
+    if (currentPlayer) {
+      const [friendsSnap, inboxSnap] = await Promise.all([
+        db
+          .collection("player_connections")
+          .doc(currentPlayer.id)
+          .collection("friends")
+          .get(),
+        db
+          .collection("player_inbox")
+          .doc(currentPlayer.id)
+          .collection("notifications")
+          .get(),
+      ]);
+
+      notifications = inboxSnap.docs
+        .map((d) => d.data() as PlayerNotification)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .slice(0, 30);
+
+      const friendMeta = friendsSnap.docs.map((d) => ({
+        friend_player_id: String(d.data().friend_player_id),
+        friend_player_code: String(d.data().friend_player_code),
+        added_at: String(d.data().added_at || ""),
+      }));
+      if (friendMeta.length > 0) {
+        const dirRefs = friendMeta
+          .filter((f) => f.friend_player_code)
+          .map((f) => db.collection("player_directory").doc(f.friend_player_code));
+        if (dirRefs.length > 0) {
+          const dirSnaps = await db.getAll(...dirRefs);
+          const dirByCode = new Map<string, Record<string, unknown>>();
+          for (const snap of dirSnaps) {
+            if (snap.exists) dirByCode.set(snap.id, snap.data()!);
+          }
+          friends = friendMeta
+            .map((meta) => {
+              const d = dirByCode.get(meta.friend_player_code);
+              if (!d) return null;
+              return {
+                player_id: String(d.player_id),
+                player_code: String(d.player_code),
+                group_id: String(d.group_id),
+                group_name: String(d.group_name),
+                name: String(d.name),
+                avatar: String(d.avatar || "🏸"),
+                singles_rating: Number(d.singles_rating ?? 0),
+                doubles_rating: Number(d.doubles_rating ?? 0),
+                matches_played: Number(d.matches_played ?? 0),
+                wins: Number(d.wins ?? 0),
+                losses: Number(d.losses ?? 0),
+                win_rate: Number(d.win_rate ?? 0),
+                current_streak: Number(d.current_streak ?? 0),
+                best_streak: Number(d.best_streak ?? 0),
+                added_at: meta.added_at,
+                recent_matches: Array.isArray(d.recent_matches)
+                  ? (d.recent_matches as FriendSummary["recent_matches"])
+                  : [],
+              } satisfies FriendSummary;
+            })
+            .filter((f): f is FriendSummary => f !== null);
+        }
+      }
+    }
+
     return {
       group,
       players,
@@ -336,6 +488,8 @@ export const firestoreStore: BadmintonStore = {
       topDuos,
       recentLedger,
       expenses,
+      friends,
+      notifications,
     };
   },
 
@@ -385,9 +539,11 @@ export const firestoreStore: BadmintonStore = {
     await groupRef.set(groupData);
 
     const playerId = newId("plr");
-    await groupRef.collection("players").doc(playerId).set({
+    const playerCode = await generateUniquePlayerCodeFs(db);
+    const adminPlayerRaw = {
       id: playerId,
       group_id: groupId,
+      player_code: playerCode,
       name: input.adminName,
       avatar: input.adminAvatar || "⚡",
       skill_tier: 2,
@@ -398,7 +554,13 @@ export const firestoreStore: BadmintonStore = {
       is_guest: false,
       claimed: true,
       created_at: now,
-    });
+    };
+    await groupRef.collection("players").doc(playerId).set(adminPlayerRaw);
+    const adminPlayer = docToPlayer(adminPlayerRaw);
+    await upsertPlayerDirectoryFs(
+      db,
+      buildDirectoryEntry(adminPlayer, groupData.name, [], [adminPlayer])
+    );
 
     const group = docToGroup(groupData);
     await ensureTodayPollFs(db, group);
@@ -506,9 +668,11 @@ export const firestoreStore: BadmintonStore = {
 
     const id = newId("plr");
     const now = new Date().toISOString();
+    const playerCode = await generateUniquePlayerCodeFs(db);
     const playerData = {
       id,
       group_id: groupId,
+      player_code: playerCode,
       name,
       avatar,
       skill_tier: skillTier,
@@ -521,7 +685,14 @@ export const firestoreStore: BadmintonStore = {
       created_at: now,
     };
     await playersRef.doc(id).set(playerData);
-    return docToPlayer(playerData);
+    const createdPlayer = docToPlayer(playerData);
+    const groupSnap = await db.collection("groups").doc(groupId).get();
+    const gName = groupSnap.exists ? String(groupSnap.data()!.name) : "SmashFam";
+    await upsertPlayerDirectoryFs(
+      db,
+      buildDirectoryEntry(createdPlayer, gName, [], [createdPlayer])
+    );
+    return createdPlayer;
   },
 
   async deletePlayer({ groupId, playerId, requesterId }) {
@@ -1027,6 +1198,41 @@ export const firestoreStore: BadmintonStore = {
       return nextMatch;
     });
 
+    if (updatedMatch.status === "completed") {
+      // Refresh player_directory snapshots for match participants so friends see updated stats
+      const [gSnap, pSnap, mSnap, lSnap] = await Promise.all([
+        groupRef.get(),
+        groupRef.collection("players").get(),
+        groupRef.collection("matches").get(),
+        groupRef.collection("points_ledger").get(),
+      ]);
+      const gName = gSnap.exists ? String(gSnap.data()!.name) : "SmashFam";
+      const allPlayers = pSnap.docs.map((d) => docToPlayer(d.data()));
+      const allMatches = mSnap.docs.map((d) => docToMatch(d.data()));
+      const ledger = lSnap.docs.map((d) => d.data() as LedgerEntry);
+      const { leaderboard } = buildLeaderboardAndDuos({
+        players: allPlayers,
+        matches: allMatches,
+        ledger,
+        shuttleBringers: new Set(),
+      });
+      const statMap = new Map(leaderboard.map((s) => [s.player.id, s]));
+      const participantSet = new Set([
+        ...updatedMatch.team_a_ids,
+        ...updatedMatch.team_b_ids,
+      ]);
+      await Promise.all(
+        allPlayers
+          .filter((p) => participantSet.has(p.id) && p.player_code)
+          .map((p) =>
+            upsertPlayerDirectoryFs(
+              db,
+              buildDirectoryEntry(p, gName, allMatches, allPlayers, statMap.get(p.id))
+            )
+          )
+      );
+    }
+
     return { match: updatedMatch };
   },
 
@@ -1061,6 +1267,271 @@ export const firestoreStore: BadmintonStore = {
       .collection("expenses")
       .doc(expenseId)
       .delete();
+  },
+
+  async addFriend({ ownerGroupId, ownerPlayerId, friendCode }) {
+    const db = await getDb();
+    const code = friendCode.trim().toUpperCase();
+    if (!code || code.length !== 6) {
+      throw new StoreException(400, "Enter a valid 6-character Player ID.");
+    }
+
+    const [ownerGroupSnap, ownerPlayerSnap, dirSnap] = await Promise.all([
+      db.collection("groups").doc(ownerGroupId).get(),
+      db
+        .collection("groups")
+        .doc(ownerGroupId)
+        .collection("players")
+        .doc(ownerPlayerId)
+        .get(),
+      db.collection("player_directory").doc(code).get(),
+    ]);
+
+    if (!ownerGroupSnap.exists || !ownerPlayerSnap.exists) {
+      throw new StoreException(404, "Sign in with your player profile first.");
+    }
+    if (!dirSnap.exists) {
+      throw new StoreException(
+        404,
+        `No player found with Player ID "${code}". Ask them to open SmashFam so their ID activates.`
+      );
+    }
+
+    const owner = docToPlayer(ownerPlayerSnap.data()!);
+    const ownerGroup = docToGroup(ownerGroupSnap.data()!);
+    const d = dirSnap.data()!;
+    const targetPlayerId = String(d.player_id);
+    if (targetPlayerId === ownerPlayerId || code === owner.player_code) {
+      throw new StoreException(400, "That is your own Player ID!");
+    }
+
+    const now = new Date().toISOString();
+    const connRef = db
+      .collection("player_connections")
+      .doc(ownerPlayerId)
+      .collection("friends")
+      .doc(targetPlayerId);
+    const existingConn = await connRef.get();
+
+    await connRef.set({
+      friend_player_id: targetPlayerId,
+      friend_player_code: code,
+      added_at: existingConn.exists ? String(existingConn.data()!.added_at || now) : now,
+    });
+
+    if (!existingConn.exists) {
+      const notifId = newId("ntf");
+      const notif: PlayerNotification = {
+        id: notifId,
+        to_player_id: targetPlayerId,
+        from_player_id: owner.id,
+        from_player_code: owner.player_code,
+        from_name: owner.name,
+        from_avatar: owner.avatar,
+        group_id: ownerGroup.id,
+        group_name: ownerGroup.name,
+        invite_code: ownerGroup.invite_code,
+        type: "friend_added",
+        title: `${owner.avatar} ${owner.name} added you as a friend`,
+        message: `You can now send game invites to each other! Their Player ID is ${owner.player_code}.`,
+        status: "unread",
+        created_at: now,
+      };
+      await db
+        .collection("player_inbox")
+        .doc(targetPlayerId)
+        .collection("notifications")
+        .doc(notifId)
+        .set(notif);
+    }
+
+    return {
+      player_id: targetPlayerId,
+      player_code: String(d.player_code),
+      group_id: String(d.group_id),
+      group_name: String(d.group_name),
+      name: String(d.name),
+      avatar: String(d.avatar || "🏸"),
+      singles_rating: Number(d.singles_rating ?? 0),
+      doubles_rating: Number(d.doubles_rating ?? 0),
+      matches_played: Number(d.matches_played ?? 0),
+      wins: Number(d.wins ?? 0),
+      losses: Number(d.losses ?? 0),
+      win_rate: Number(d.win_rate ?? 0),
+      current_streak: Number(d.current_streak ?? 0),
+      best_streak: Number(d.best_streak ?? 0),
+      added_at: now,
+      recent_matches: Array.isArray(d.recent_matches)
+        ? (d.recent_matches as FriendSummary["recent_matches"])
+        : [],
+    };
+  },
+
+  async removeFriend({ ownerPlayerId, friendPlayerId }) {
+    const db = await getDb();
+    await db
+      .collection("player_connections")
+      .doc(ownerPlayerId)
+      .collection("friends")
+      .doc(friendPlayerId)
+      .delete();
+  },
+
+  async sendGameInvite({ fromGroupId, fromPlayerId, toPlayerId, customNote }) {
+    const db = await getDb();
+    const [groupSnap, senderSnap] = await Promise.all([
+      db.collection("groups").doc(fromGroupId).get(),
+      db
+        .collection("groups")
+        .doc(fromGroupId)
+        .collection("players")
+        .doc(fromPlayerId)
+        .get(),
+    ]);
+    if (!groupSnap.exists || !senderSnap.exists) {
+      throw new StoreException(404, "Sign in with your player profile to send invites.");
+    }
+    const group = docToGroup(groupSnap.data()!);
+    const sender = docToPlayer(senderSnap.data()!);
+    const poll = await ensureTodayPollFs(db, group);
+    const now = new Date().toISOString();
+    const timeStr = formatReadableTime(poll.target_time);
+    const defaultMsg = `Join "${group.name}" today at ${poll.venue} (Court ${poll.court_number}, ${timeStr}) — Game ID: ${group.invite_code}`;
+    const message = customNote?.trim() ? `${customNote.trim()} • ${defaultMsg}` : defaultMsg;
+
+    const notifId = newId("ntf");
+    const notif: PlayerNotification = {
+      id: notifId,
+      to_player_id: toPlayerId,
+      from_player_id: sender.id,
+      from_player_code: sender.player_code,
+      from_name: sender.name,
+      from_avatar: sender.avatar,
+      group_id: group.id,
+      group_name: group.name,
+      invite_code: group.invite_code,
+      type: "game_invite",
+      title: `${sender.avatar} ${sender.name} invited you to play!`,
+      message,
+      status: "unread",
+      created_at: now,
+    };
+
+    await db
+      .collection("player_inbox")
+      .doc(toPlayerId)
+      .collection("notifications")
+      .doc(notifId)
+      .set(notif);
+
+    return notif;
+  },
+
+  async respondNotification({ playerId, currentGroupId, notificationId, action }) {
+    const db = await getDb();
+    const notifRef = db
+      .collection("player_inbox")
+      .doc(playerId)
+      .collection("notifications")
+      .doc(notificationId);
+    const notifSnap = await notifRef.get();
+    if (!notifSnap.exists) {
+      throw new StoreException(404, "Notification not found.");
+    }
+
+    const notif = notifSnap.data() as PlayerNotification;
+    if (action === "decline" || action === "read") {
+      await notifRef.update({ status: action === "decline" ? "declined" : "read" });
+      return {};
+    }
+
+    const targetGroupSnap = await db.collection("groups").doc(notif.group_id).get();
+    if (!targetGroupSnap.exists) {
+      await notifRef.update({ status: "declined" });
+      throw new StoreException(404, "That game group no longer exists.");
+    }
+    const targetGroup = docToGroup(targetGroupSnap.data()!);
+    const targetGroupRef = db.collection("groups").doc(targetGroup.id);
+
+    let joinedPlayerId = playerId;
+    const sameIdSnap = await targetGroupRef.collection("players").doc(playerId).get();
+    if (!sameIdSnap.exists) {
+      // Recipient is from another group; find by name or clone profile cleanly into target group
+      const targetPlayersSnap = await targetGroupRef.collection("players").get();
+      let sourceData: Record<string, unknown> | null = null;
+      if (currentGroupId) {
+        const curSnap = await db
+          .collection("groups")
+          .doc(currentGroupId)
+          .collection("players")
+          .doc(playerId)
+          .get();
+        if (curSnap.exists) sourceData = curSnap.data()!;
+      }
+
+      const recipientName = sourceData ? String(sourceData.name) : "Invited Player";
+      const existingByName = targetPlayersSnap.docs.find(
+        (d) => String(d.data().name).toLowerCase() === recipientName.toLowerCase()
+      );
+      if (existingByName) {
+        joinedPlayerId = existingByName.id;
+      } else {
+        const newPlrId = newId("plr");
+        const code = await generateUniquePlayerCodeFs(db);
+        const now = new Date().toISOString();
+        const cloned = {
+          id: newPlrId,
+          group_id: targetGroup.id,
+          player_code: code,
+          name: recipientName,
+          avatar: sourceData ? String(sourceData.avatar || "🏸") : "🏸",
+          skill_tier: sourceData ? Number(sourceData.skill_tier ?? 2) : 2,
+          singles_rating: 0.0,
+          doubles_rating: 0.0,
+          pin_hash: sourceData?.pin_hash ?? null,
+          is_admin: false,
+          is_guest: false,
+          claimed: true,
+          created_at: now,
+        };
+        await targetGroupRef.collection("players").doc(newPlrId).set(cloned);
+        const created = docToPlayer(cloned);
+        await upsertPlayerDirectoryFs(
+          db,
+          buildDirectoryEntry(created, targetGroup.name, [], [created])
+        );
+        joinedPlayerId = newPlrId;
+      }
+    }
+
+    if (notif.type === "game_invite") {
+      const poll = await ensureTodayPollFs(db, targetGroup);
+      const now = new Date().toISOString();
+      const voteRef = targetGroupRef
+        .collection("polls")
+        .doc(poll.poll_date)
+        .collection("votes")
+        .doc(joinedPlayerId);
+      const existingVote = await voteRef.get();
+      const prev = existingVote.exists ? (existingVote.data() as PollVote) : null;
+      await voteRef.set({
+        id: prev?.id || newId("vote"),
+        poll_id: poll.id,
+        player_id: joinedPlayerId,
+        status: "in",
+        preferred_time: prev?.preferred_time || poll.target_time,
+        bringing_shuttles: Boolean(prev?.bringing_shuttles),
+        note: prev?.note || `Joined via invite from ${notif.from_name}`,
+        updated_at: now,
+      });
+    }
+
+    await notifRef.update({ status: "accepted" });
+    return {
+      inviteCode: targetGroup.invite_code,
+      groupId: targetGroup.id,
+      joinedPlayerId,
+    };
   },
 };
 

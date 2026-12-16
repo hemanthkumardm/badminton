@@ -6,8 +6,10 @@ import {
   Crown,
   Play,
   RotateCcw,
+  Shuffle,
   Sun,
   Swords,
+  Timer,
   Trash2,
   Users,
 } from "lucide-react";
@@ -53,6 +55,25 @@ export function CourtTab({ state, onRefresh, notify }: Props) {
   // Screen wake lock for courtside phones
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+
+  // Courtside break / warm-up timer
+  const [timerSecondsLeft, setTimerSecondsLeft] = useState<number>(0);
+  const [timerRunning, setTimerRunning] = useState(false);
+
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = setInterval(() => {
+      setTimerSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setTimerRunning(false);
+          notify("⏱️ Warm-up / break timer finished — ready on court!");
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [timerRunning, notify]);
 
   useEffect(() => {
     return () => {
@@ -435,6 +456,53 @@ export function CourtTab({ state, onRefresh, notify }: Props) {
       </div>
 
       {/* Completed Matches Today */}
+      {/* Courtside Warm-up / Break Timer */}
+      <div className="rounded-3xl bg-slate-900/90 border border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Timer className="w-4 h-4 text-sky-400" />
+          <span className="text-xs font-bold text-white">Courtside Timer</span>
+          {timerSecondsLeft > 0 && (
+            <span
+              className={`font-mono font-extrabold text-sm px-2 py-0.5 rounded-lg ${
+                timerSecondsLeft <= 15
+                  ? "bg-amber-500/20 text-amber-300 animate-pulse"
+                  : "bg-sky-500/15 text-sky-300"
+              }`}
+            >
+              {Math.floor(timerSecondsLeft / 60)}:
+              {String(timerSecondsLeft % 60).padStart(2, "0")}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          {[120, 180, 300].map((secs) => (
+            <button
+              key={secs}
+              type="button"
+              onClick={() => {
+                setTimerSecondsLeft(secs);
+                setTimerRunning(true);
+              }}
+              className="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 transition cursor-pointer"
+            >
+              {secs / 60}m
+            </button>
+          ))}
+          {timerSecondsLeft > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setTimerRunning(false);
+                setTimerSecondsLeft(0);
+              }}
+              className="px-2 py-1 rounded-xl bg-rose-500/15 text-rose-300 text-[11px] font-semibold cursor-pointer"
+            >
+              Stop
+            </button>
+          )}
+        </div>
+      </div>
+
       {completedToday.length > 0 && (
         <div className="rounded-3xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
           <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
@@ -447,14 +515,82 @@ export function CourtTab({ state, onRefresh, notify }: Props) {
                 key={m.id}
                 className="rounded-2xl bg-slate-950/70 border border-slate-800 p-3 space-y-2"
               >
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-xs gap-2">
                   <span className="text-slate-400">
                     Court {m.court_number} · {m.mode === "singles" ? "Singles" : "Doubles"} ·{" "}
                     {m.format_label}
                   </span>
-                  <span className="font-mono font-extrabold text-sm text-white">
-                    {m.score_a} - {m.score_b}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const res = await fetch("/api/matches", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              mode: "manual",
+                              teamAIds: m.team_a_ids,
+                              teamBIds: m.team_b_ids,
+                              courtNumber: m.court_number,
+                              targetPoints: m.target_points,
+                              winByTwo: m.win_by_two,
+                            }),
+                          });
+                          if (res.ok) {
+                            await onRefresh();
+                            notify("Rematch started!");
+                          }
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                      title="Start immediate rematch with same teams"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Rematch
+                    </button>
+                    {m.mode === "doubles" && m.team_a_ids.length === 2 && m.team_b_ids.length === 2 && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const res = await fetch("/api/matches", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                mode: "manual",
+                                teamAIds: [m.team_a_ids[0], m.team_b_ids[0]],
+                                teamBIds: [m.team_b_ids[1], m.team_a_ids[1]],
+                                courtNumber: m.court_number,
+                                targetPoints: m.target_points,
+                                winByTwo: m.win_by_two,
+                              }),
+                            });
+                            if (res.ok) {
+                              await onRefresh();
+                              notify("Swapped partners for next game!");
+                            }
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                        title="Swap partners between teams"
+                      >
+                        <Shuffle className="w-3 h-3" />
+                        Mix
+                      </button>
+                    )}
+                    <span className="font-mono font-extrabold text-sm text-white ml-1">
+                      {m.score_a} - {m.score_b}
+                    </span>
+                  </div>
                 </div>
                 <div className="flex items-center justify-between text-xs gap-2">
                   <div

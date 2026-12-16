@@ -7,21 +7,98 @@ import {
   hashPin,
   mapExpense,
   mapGroup,
+  mapLedger,
   mapMatch,
+  mapNotification,
   mapPlayer,
   mapVote,
   newId,
   queryAll,
   queryOne,
 } from "./db";
+import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
 import { generateNextMatches } from "./rotation";
 import { checkMatchWinner, computeMatchRewards } from "./rules";
 import { getDashboardState as getLibsqlDashboardState, resolveGroup as resolveLibsqlGroup } from "./state";
 import { StoreException, type BadmintonStore } from "./store-types";
-import type { Match } from "./types";
+import type { FriendSummary, Match, PlayerNotification } from "./types";
 
-void buildLeaderboardAndDuos;
+function formatReadableTimeSql(hhmm: string): string {
+  const parts = hhmm.split(":");
+  const h = Number(parts[0]);
+  const m = Number(parts[1] ?? 0);
+  if (Number.isNaN(h)) return hhmm;
+  const suffix = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+
+async function generateUniquePlayerCodeSql(): Promise<string> {
+  const db = await getDb();
+  let code = generateSixCharCode();
+  for (let i = 0; i < 8; i++) {
+    const exists = await queryOne(
+      db,
+      "SELECT 1 FROM players WHERE UPPER(player_code) = ?",
+      [code]
+    );
+    if (!exists) return code;
+    code = generateSixCharCode();
+  }
+  return code;
+}
+
+async function buildFriendSummarySql(
+  friendPlayerId: string,
+  addedAt: string
+): Promise<FriendSummary | null> {
+  const db = await getDb();
+  const pRow = await queryOne(db, "SELECT * FROM players WHERE id = ?", [
+    friendPlayerId,
+  ]);
+  if (!pRow) return null;
+  const friendPlayer = mapPlayer(pRow);
+
+  const [gRow, grpPlayersRows, matchRows, ledgerRows] = await Promise.all([
+    queryOne(db, "SELECT * FROM groups WHERE id = ?", [friendPlayer.group_id]),
+    queryAll(db, "SELECT * FROM players WHERE group_id = ?", [friendPlayer.group_id]),
+    queryAll(db, "SELECT * FROM matches WHERE group_id = ?", [friendPlayer.group_id]),
+    queryAll(db, "SELECT * FROM points_ledger WHERE group_id = ?", [
+      friendPlayer.group_id,
+    ]),
+  ]);
+
+  const grpPlayers = grpPlayersRows.map(mapPlayer);
+  const matches = matchRows.map(mapMatch);
+  const ledger = ledgerRows.map(mapLedger);
+  const { leaderboard } = buildLeaderboardAndDuos({
+    players: grpPlayers,
+    matches,
+    ledger,
+    shuttleBringers: new Set(),
+  });
+  const stat = leaderboard.find((s) => s.player.id === friendPlayer.id);
+
+  return {
+    player_id: friendPlayer.id,
+    player_code: friendPlayer.player_code,
+    group_id: friendPlayer.group_id,
+    group_name: gRow ? String(gRow.name) : "SmashFam",
+    name: friendPlayer.name,
+    avatar: friendPlayer.avatar,
+    singles_rating: friendPlayer.singles_rating,
+    doubles_rating: friendPlayer.doubles_rating,
+    matches_played: stat?.matchesPlayed ?? 0,
+    wins: stat?.wins ?? 0,
+    losses: stat?.losses ?? 0,
+    win_rate: stat?.winRate ?? 0,
+    current_streak: stat?.currentStreak ?? 0,
+    best_streak: stat?.bestStreak ?? 0,
+    added_at: addedAt,
+    recent_matches: buildFriendRecentMatches(friendPlayer.id, matches, grpPlayers),
+  };
+}
 
 export const libsqlStore: BadmintonStore = {
   backendName: "local-sqlite",
@@ -40,8 +117,37 @@ export const libsqlStore: BadmintonStore = {
     return resolveLibsqlGroup(groupId, inviteCode);
   },
 
-  getDashboardState(params) {
-    return getLibsqlDashboardState(params);
+  async getDashboardState(params) {
+    const state = await getLibsqlDashboardState(params);
+    if (!state || !state.currentPlayer) return state;
+
+    const db = await getDb();
+    const [friendRows, notifRows] = await Promise.all([
+      queryAll(
+        db,
+        "SELECT friend_player_id, created_at FROM friendships WHERE owner_player_id = ? ORDER BY created_at DESC",
+        [state.currentPlayer.id]
+      ),
+      queryAll(
+        db,
+        "SELECT * FROM notifications WHERE to_player_id = ? ORDER BY created_at DESC LIMIT 30",
+        [state.currentPlayer.id]
+      ),
+    ]);
+
+    const friendSummaries = (
+      await Promise.all(
+        friendRows.map((r) =>
+          buildFriendSummarySql(String(r.friend_player_id), String(r.created_at))
+        )
+      )
+    ).filter((f): f is FriendSummary => f !== null);
+
+    return {
+      ...state,
+      friends: friendSummaries,
+      notifications: notifRows.map(mapNotification),
+    };
   },
 
   async createGroup(input) {
@@ -83,13 +189,15 @@ export const libsqlStore: BadmintonStore = {
     });
 
     const playerId = newId("plr");
+    const playerCode = await generateUniquePlayerCodeSql();
     await db.execute({
       sql: `INSERT INTO players (
-        id, group_id, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, is_admin, is_guest, claimed, created_at
-      ) VALUES (?, ?, ?, ?, 2, 0.0, 0.0, ?, 1, 0, 1, ?)`,
+        id, group_id, player_code, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, is_admin, is_guest, claimed, created_at
+      ) VALUES (?, ?, ?, ?, ?, 2, 0.0, 0.0, ?, 1, 0, 1, ?)`,
       args: [
         playerId,
         groupId,
+        playerCode,
         input.adminName,
         input.adminAvatar || "⚡",
         hashPin(input.adminPin),
@@ -199,13 +307,15 @@ export const libsqlStore: BadmintonStore = {
 
     const id = newId("plr");
     const now = new Date().toISOString();
+    const playerCode = await generateUniquePlayerCodeSql();
     await db.execute({
       sql: `INSERT INTO players (
-        id, group_id, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, is_admin, is_guest, claimed, created_at
-      ) VALUES (?, ?, ?, ?, ?, 0.0, 0.0, ?, 0, ?, ?, ?)`,
+        id, group_id, player_code, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, is_admin, is_guest, claimed, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 0.0, 0.0, ?, 0, ?, ?, ?)`,
       args: [
         id,
         groupId,
+        playerCode,
         name,
         avatar,
         skillTier,
@@ -792,5 +902,251 @@ export const libsqlStore: BadmintonStore = {
       sql: "DELETE FROM expenses WHERE id = ? AND group_id = ?",
       args: [expenseId, groupId],
     });
+  },
+
+  async addFriend({ ownerGroupId, ownerPlayerId, friendCode }) {
+    const db = await getDb();
+    const code = friendCode.trim().toUpperCase();
+    if (!code || code.length !== 6) {
+      throw new StoreException(400, "Enter a valid 6-character Player ID.");
+    }
+
+    const [ownerRow, ownerGroupRow, friendRow] = await Promise.all([
+      queryOne(db, "SELECT * FROM players WHERE id = ? AND group_id = ?", [
+        ownerPlayerId,
+        ownerGroupId,
+      ]),
+      queryOne(db, "SELECT * FROM groups WHERE id = ?", [ownerGroupId]),
+      queryOne(db, "SELECT * FROM players WHERE UPPER(player_code) = ?", [code]),
+    ]);
+
+    if (!ownerRow || !ownerGroupRow) {
+      throw new StoreException(404, "Sign in with your player profile first.");
+    }
+    if (!friendRow) {
+      throw new StoreException(
+        404,
+        `No player found with Player ID "${code}". Ask them to open SmashFam so their ID activates.`
+      );
+    }
+
+    const owner = mapPlayer(ownerRow);
+    const friend = mapPlayer(friendRow);
+    if (friend.id === owner.id) {
+      throw new StoreException(400, "That is your own Player ID!");
+    }
+
+    const existing = await queryOne(
+      db,
+      "SELECT created_at FROM friendships WHERE owner_player_id = ? AND friend_player_id = ?",
+      [owner.id, friend.id]
+    );
+    const now = new Date().toISOString();
+    if (!existing) {
+      await db.execute({
+        sql: "INSERT INTO friendships (id, owner_player_id, friend_player_id, created_at) VALUES (?, ?, ?, ?)",
+        args: [newId("fr"), owner.id, friend.id, now],
+      });
+      await db.execute({
+        sql: `INSERT INTO notifications (
+          id, to_player_id, from_player_id, from_player_code, from_name, from_avatar,
+          group_id, group_name, invite_code, type, title, message, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'friend_added', ?, ?, 'unread', ?)`,
+        args: [
+          newId("ntf"),
+          friend.id,
+          owner.id,
+          owner.player_code,
+          owner.name,
+          owner.avatar,
+          String(ownerGroupRow.id),
+          String(ownerGroupRow.name),
+          String(ownerGroupRow.invite_code),
+          `${owner.avatar} ${owner.name} added you as a friend`,
+          `You can now send game invites to each other! Their Player ID is ${owner.player_code}.`,
+          now,
+        ],
+      });
+    }
+
+    const summary = await buildFriendSummarySql(
+      friend.id,
+      existing ? String(existing.created_at) : now
+    );
+    if (!summary) throw new StoreException(404, "Friend profile could not be loaded.");
+    return summary;
+  },
+
+  async removeFriend({ ownerPlayerId, friendPlayerId }) {
+    const db = await getDb();
+    await db.execute({
+      sql: "DELETE FROM friendships WHERE owner_player_id = ? AND friend_player_id = ?",
+      args: [ownerPlayerId, friendPlayerId],
+    });
+  },
+
+  async sendGameInvite({ fromGroupId, fromPlayerId, toPlayerId, customNote }) {
+    const db = await getDb();
+    const [group, senderRow] = await Promise.all([
+      resolveLibsqlGroup(fromGroupId, null),
+      queryOne(db, "SELECT * FROM players WHERE id = ? AND group_id = ?", [
+        fromPlayerId,
+        fromGroupId,
+      ]),
+    ]);
+    if (!group || !senderRow) {
+      throw new StoreException(404, "Sign in with your player profile to send invites.");
+    }
+
+    const sender = mapPlayer(senderRow);
+    const poll = await ensureTodayPoll(db, group);
+    const now = new Date().toISOString();
+    const timeStr = formatReadableTimeSql(poll.target_time);
+    const defaultMsg = `Join "${group.name}" today at ${poll.venue} (Court ${poll.court_number}, ${timeStr}) — Game ID: ${group.invite_code}`;
+    const message = customNote?.trim() ? `${customNote.trim()} • ${defaultMsg}` : defaultMsg;
+    const notifId = newId("ntf");
+
+    await db.execute({
+      sql: `INSERT INTO notifications (
+        id, to_player_id, from_player_id, from_player_code, from_name, from_avatar,
+        group_id, group_name, invite_code, type, title, message, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'game_invite', ?, ?, 'unread', ?)`,
+      args: [
+        notifId,
+        toPlayerId,
+        sender.id,
+        sender.player_code,
+        sender.name,
+        sender.avatar,
+        group.id,
+        group.name,
+        group.invite_code,
+        `${sender.avatar} ${sender.name} invited you to play!`,
+        message,
+        now,
+      ],
+    });
+
+    const created = await queryOne(db, "SELECT * FROM notifications WHERE id = ?", [
+      notifId,
+    ]);
+    return mapNotification(created!) as PlayerNotification;
+  },
+
+  async respondNotification({ playerId, currentGroupId, notificationId, action }) {
+    const db = await getDb();
+    const notifRow = await queryOne(
+      db,
+      "SELECT * FROM notifications WHERE id = ? AND to_player_id = ?",
+      [notificationId, playerId]
+    );
+    if (!notifRow) {
+      throw new StoreException(404, "Notification not found.");
+    }
+    const notif = mapNotification(notifRow);
+
+    if (action === "decline" || action === "read") {
+      await db.execute({
+        sql: "UPDATE notifications SET status = ? WHERE id = ?",
+        args: [action === "decline" ? "declined" : "read", notificationId],
+      });
+      return {};
+    }
+
+    const targetGroup = await resolveLibsqlGroup(notif.group_id, null);
+    if (!targetGroup) {
+      await db.execute({
+        sql: "UPDATE notifications SET status = 'declined' WHERE id = ?",
+        args: [notificationId],
+      });
+      throw new StoreException(404, "That game group no longer exists.");
+    }
+
+    let joinedPlayerId = playerId;
+    const samePlayer = await queryOne(
+      db,
+      "SELECT id FROM players WHERE id = ? AND group_id = ?",
+      [playerId, targetGroup.id]
+    );
+    if (!samePlayer) {
+      const sourceRow = currentGroupId
+        ? await queryOne(db, "SELECT * FROM players WHERE id = ? AND group_id = ?", [
+            playerId,
+            currentGroupId,
+          ])
+        : await queryOne(db, "SELECT * FROM players WHERE id = ?", [playerId]);
+
+      const recipientName = sourceRow ? String(sourceRow.name) : "Invited Player";
+      const existingByName = await queryOne(
+        db,
+        "SELECT id FROM players WHERE group_id = ? AND LOWER(name) = LOWER(?)",
+        [targetGroup.id, recipientName]
+      );
+      if (existingByName) {
+        joinedPlayerId = String(existingByName.id);
+      } else {
+        const newPlrId = newId("plr");
+        const code = await generateUniquePlayerCodeSql();
+        const now = new Date().toISOString();
+        await db.execute({
+          sql: `INSERT INTO players (
+            id, group_id, player_code, name, avatar, skill_tier, singles_rating, doubles_rating,
+            pin_hash, is_admin, is_guest, claimed, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 0.0, 0.0, ?, 0, 0, 1, ?)`,
+          args: [
+            newPlrId,
+            targetGroup.id,
+            code,
+            recipientName,
+            sourceRow ? String(sourceRow.avatar || "🏸") : "🏸",
+            sourceRow ? Number(sourceRow.skill_tier ?? 2) : 2,
+            sourceRow?.pin_hash ? String(sourceRow.pin_hash) : null,
+            now,
+          ],
+        });
+        joinedPlayerId = newPlrId;
+      }
+    }
+
+    if (notif.type === "game_invite") {
+      const poll = await ensureTodayPoll(db, targetGroup);
+      const now = new Date().toISOString();
+      const existingVote = await queryOne(
+        db,
+        "SELECT id, preferred_time, bringing_shuttles FROM poll_votes WHERE poll_id = ? AND player_id = ?",
+        [poll.id, joinedPlayerId]
+      );
+      if (existingVote) {
+        await db.execute({
+          sql: "UPDATE poll_votes SET status = 'in', updated_at = ? WHERE id = ?",
+          args: [now, String(existingVote.id)],
+        });
+      } else {
+        await db.execute({
+          sql: `INSERT INTO poll_votes (
+            id, poll_id, player_id, status, preferred_time, bringing_shuttles, note, updated_at
+          ) VALUES (?, ?, ?, 'in', ?, 0, ?, ?)`,
+          args: [
+            newId("vote"),
+            poll.id,
+            joinedPlayerId,
+            poll.target_time,
+            `Joined via invite from ${notif.from_name}`,
+            now,
+          ],
+        });
+      }
+    }
+
+    await db.execute({
+      sql: "UPDATE notifications SET status = 'accepted' WHERE id = ?",
+      args: [notificationId],
+    });
+
+    return {
+      inviteCode: targetGroup.invite_code,
+      groupId: targetGroup.id,
+      joinedPlayerId,
+    };
   },
 };

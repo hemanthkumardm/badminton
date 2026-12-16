@@ -1,9 +1,11 @@
 import type {
   DashboardState,
   Expense,
+  FriendSummary,
   Group,
   Match,
   Player,
+  PlayerNotification,
   PollStatus,
   PollVote,
   RotationFormat,
@@ -157,4 +159,29 @@ export interface BadmintonStore {
   }): Promise<Expense>;
 
   deleteExpense(groupId: string, expenseId: string): Promise<void>;
+
+  addFriend(input: {
+    ownerGroupId: string;
+    ownerPlayerId: string;
+    friendCode: string;
+  }): Promise<FriendSummary>;
+
+  removeFriend(input: {
+    ownerPlayerId: string;
+    friendPlayerId: string;
+  }): Promise<void>;
+
+  sendGameInvite(input: {
+    fromGroupId: string;
+    fromPlayerId: string;
+    toPlayerId: string;
+    customNote?: string;
+  }): Promise<PlayerNotification>;
+
+  respondNotification(input: {
+    playerId: string;
+    currentGroupId?: string | null;
+    notificationId: string;
+    action: "accept" | "decline" | "read";
+  }): Promise<{ inviteCode?: string; groupId?: string; joinedPlayerId?: string }>;
 }

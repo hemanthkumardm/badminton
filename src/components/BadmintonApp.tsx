@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  Bell,
   CalendarCheck,
   Copy,
   Download,
@@ -13,6 +14,7 @@ import {
   Swords,
   Trophy,
   UserCheck,
+  UserCircle2,
   X,
 } from "lucide-react";
 import type { DashboardState, Group } from "@/lib/types";
@@ -21,9 +23,10 @@ import { CourtTab } from "./CourtTab";
 import { GameLobbyScreen } from "./GameLobbyScreen";
 import { LeaderboardTab } from "./LeaderboardTab";
 import { PlayerAuthModal } from "./PlayerAuthModal";
+import { PlayerHubTab } from "./PlayerHubTab";
 import { PollTab } from "./PollTab";
 
-type TabId = "poll" | "court" | "ranks" | "club";
+type TabId = "poll" | "court" | "ranks" | "hub" | "club";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -253,6 +256,16 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
+              onClick={() => setActiveTab("hub")}
+              title="Notifications & Invites"
+              className="relative p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white"
+            >
+              <Bell className="w-4 h-4" />
+              {state.notifications.some((n) => n.status === "unread") && (
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+              )}
+            </button>
+            <button
               onClick={() => fetchState()}
               title="Refresh"
               className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-white"
@@ -345,6 +358,25 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
         {activeTab === "ranks" && (
           <LeaderboardTab state={state} notify={notify} />
         )}
+        {activeTab === "hub" && (
+          <PlayerHubTab
+            state={state}
+            onOpenAuth={() => setAuthModalOpen(true)}
+            onRefresh={() => fetchState()}
+            onSwitchGroupByCode={async (code) => {
+              const res = await fetch(
+                `/api/state?code=${encodeURIComponent(code)}`,
+                { cache: "no-store" }
+              );
+              if (res.ok) {
+                const next = (await res.json()) as DashboardState;
+                setState(next);
+                setActiveTab("poll");
+              }
+            }}
+            showToast={notify}
+          />
+        )}
         {activeTab === "club" && (
           <ClubTab
             state={state}
@@ -365,12 +397,18 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
 
       {/* Bottom Mobile Navigation */}
       <nav className="fixed bottom-0 inset-x-0 z-30 backdrop-blur-md bg-[#090f1a]/95 border-t border-slate-800">
-        <div className="max-w-2xl mx-auto grid grid-cols-4 gap-1 px-2 py-2">
+        <div className="max-w-2xl mx-auto grid grid-cols-5 gap-1 px-1.5 py-2">
           {(
             [
               { id: "poll" as TabId, label: "Poll", icon: CalendarCheck, badge: inCount },
               { id: "court" as TabId, label: "Court", icon: Swords, badge: liveCount },
               { id: "ranks" as TabId, label: "Ranks", icon: Trophy, badge: 0 },
+              {
+                id: "hub" as TabId,
+                label: "My Hub",
+                icon: UserCircle2,
+                badge: state.notifications.filter((n) => n.status === "unread").length,
+              },
               { id: "club" as TabId, label: "Club", icon: Settings, badge: 0 },
             ] as const
           ).map((item) => {

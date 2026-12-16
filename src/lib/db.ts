@@ -8,6 +8,7 @@ import type {
   LedgerEntry,
   Match,
   Player,
+  PlayerNotification,
   Poll,
   PollVote,
 } from "./types";
@@ -139,6 +140,7 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
     CREATE TABLE IF NOT EXISTS players (
       id TEXT PRIMARY KEY,
       group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+      player_code TEXT NOT NULL DEFAULT '',
       name TEXT NOT NULL,
       avatar TEXT NOT NULL DEFAULT '🏸',
       skill_tier INTEGER NOT NULL DEFAULT 2,
@@ -223,6 +225,31 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
       split_player_ids TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS friendships (
+      id TEXT PRIMARY KEY,
+      owner_player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      friend_player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      UNIQUE(owner_player_id, friend_player_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      to_player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      from_player_id TEXT NOT NULL,
+      from_player_code TEXT NOT NULL,
+      from_name TEXT NOT NULL,
+      from_avatar TEXT NOT NULL,
+      group_id TEXT NOT NULL,
+      group_name TEXT NOT NULL,
+      invite_code TEXT NOT NULL,
+      type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'unread',
+      created_at TEXT NOT NULL
+    );
   `);
 
   await seedInitialGroupIfEmpty(client);
@@ -232,6 +259,7 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
     `ALTER TABLE groups ADD COLUMN venue_options TEXT NOT NULL DEFAULT '${JSON.stringify(DEFAULT_VENUE_OPTIONS)}'`,
     "ALTER TABLE polls ADD COLUMN venue TEXT NOT NULL DEFAULT 'Vision Arena'",
     "ALTER TABLE polls ADD COLUMN court_number INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE players ADD COLUMN player_code TEXT NOT NULL DEFAULT ''",
   ];
   for (const sql of migrations) {
     try {
@@ -322,6 +350,7 @@ export function mapPlayer(row: Record<string, unknown>): Player {
   return {
     id: String(row.id),
     group_id: String(row.group_id),
+    player_code: String(row.player_code || ""),
     name: String(row.name),
     avatar: String(row.avatar),
     skill_tier: Number(row.skill_tier),
@@ -331,6 +360,25 @@ export function mapPlayer(row: Record<string, unknown>): Player {
     is_admin: Boolean(row.is_admin),
     is_guest: Boolean(row.is_guest),
     claimed: Boolean(row.claimed),
+    created_at: String(row.created_at),
+  };
+}
+
+export function mapNotification(row: Record<string, unknown>): PlayerNotification {
+  return {
+    id: String(row.id),
+    to_player_id: String(row.to_player_id),
+    from_player_id: String(row.from_player_id),
+    from_player_code: String(row.from_player_code),
+    from_name: String(row.from_name),
+    from_avatar: String(row.from_avatar || "🏸"),
+    group_id: String(row.group_id),
+    group_name: String(row.group_name),
+    invite_code: String(row.invite_code),
+    type: (row.type as PlayerNotification["type"]) || "game_invite",
+    title: String(row.title),
+    message: String(row.message),
+    status: (row.status as PlayerNotification["status"]) || "unread",
     created_at: String(row.created_at),
   };
 }

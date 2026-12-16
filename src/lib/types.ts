@@ -31,6 +31,7 @@ export interface Group {
 export interface Player {
   id: string;
   group_id: string;
+  player_code: string;
   name: string;
   avatar: string;
   skill_tier: number;
@@ -150,6 +151,57 @@ export interface DuoStats {
   winRate: number;
 }
 
+export interface FriendRecentMatch {
+  id: string;
+  match_date: string;
+  mode: MatchMode;
+  score_a: number;
+  score_b: number;
+  won: boolean;
+  rating_delta: number;
+  opponent_summary: string;
+  completed_at: string | null;
+}
+
+export interface FriendSummary {
+  player_id: string;
+  player_code: string;
+  group_id: string;
+  group_name: string;
+  name: string;
+  avatar: string;
+  singles_rating: number;
+  doubles_rating: number;
+  matches_played: number;
+  wins: number;
+  losses: number;
+  win_rate: number;
+  current_streak: number;
+  best_streak: number;
+  added_at: string;
+  recent_matches: FriendRecentMatch[];
+}
+
+export type NotificationType = "game_invite" | "friend_added";
+export type NotificationStatus = "unread" | "accepted" | "declined" | "read";
+
+export interface PlayerNotification {
+  id: string;
+  to_player_id: string;
+  from_player_id: string;
+  from_player_code: string;
+  from_name: string;
+  from_avatar: string;
+  group_id: string;
+  group_name: string;
+  invite_code: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  status: NotificationStatus;
+  created_at: string;
+}
+
 export interface DashboardState {
   group: Group;
   players: Player[];
@@ -162,4 +214,6 @@ export interface DashboardState {
   topDuos: DuoStats[];
   recentLedger: (LedgerEntry & { player_name: string; player_avatar: string })[];
   expenses: Expense[];
+  friends: FriendSummary[];
+  notifications: PlayerNotification[];
 }
