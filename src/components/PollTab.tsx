@@ -8,12 +8,19 @@ import {
   Clock,
   Copy,
   Feather,
+  MapPin,
   MessageCircle,
   Plus,
   Sparkles,
   UserPlus,
 } from "lucide-react";
 import type { DashboardState, PollStatus } from "@/lib/types";
+import {
+  AnimatedCourtNumberSelector,
+  AnimatedToggle,
+  AnimatedVenueSelector,
+  venueIcon,
+} from "./AnimatedControls";
 
 function formatTime12h(hhmm: string): string {
   const [hStr, mStr] = hhmm.split(":");
@@ -55,6 +62,7 @@ export function PollTab({
   const [customSlot, setCustomSlot] = useState("");
   const [guestName, setGuestName] = useState("");
   const [showGuestForm, setShowGuestForm] = useState(false);
+  const [showVenuePicker, setShowVenuePicker] = useState(false);
 
   const voteByPlayer = new Map(votes.map((v) => [v.player_id, v]));
   const inPlayers = players.filter((p) => voteByPlayer.get(p.id)?.status === "in");
@@ -154,6 +162,20 @@ export function PollTab({
     await onRefresh();
   }
 
+  async function handleVenueUpdate(patch: {
+    venue?: string;
+    addVenueOption?: string;
+    courtNumber?: number;
+  }) {
+    await fetch("/api/poll/vote", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    await onRefresh();
+    notify("Updated venue & court details!");
+  }
+
   async function handleAddGuest(e: React.FormEvent) {
     e.preventDefault();
     if (!guestName.trim()) return;
@@ -205,6 +227,7 @@ export function PollTab({
 
     const lines = [
       `🏸 *${group.name} — Badminton Today @ ${formatTime12h(poll.target_time)}*`,
+      `📍 *Venue:* ${poll.venue || group.default_venue} (Court #${poll.court_number || 1})`,
       `✅ *In (${inPlayers.length}):* ${inNames}`,
       maybeNames ? `🤔 *Maybe (${maybePlayers.length}):* ${maybeNames}` : null,
       pendingNames ? `⏳ *Waiting on:* ${pendingNames}` : null,
@@ -280,17 +303,27 @@ export function PollTab({
               {inPlayers.length} Playing @ {formatTime12h(poll.target_time)}
             </h2>
             <p className="text-xs text-emerald-200/80 mt-0.5">{headcountStatus}</p>
+            <button
+              type="button"
+              onClick={() => setShowVenuePicker((v) => !v)}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-slate-950/60 hover:bg-slate-950 border border-emerald-500/30 px-2.5 py-1 text-xs font-semibold text-lime-200 transition active:scale-95"
+            >
+              <span>{venueIcon(poll.venue || group.default_venue)}</span>
+              <span>{poll.venue || group.default_venue}</span>
+              <span className="text-emerald-400">· Court #{poll.court_number || 1}</span>
+              <MapPin className="w-3 h-3 text-emerald-400 ml-0.5" />
+            </button>
           </div>
           <div className="text-right shrink-0">
-            <div className="text-xs text-slate-400 mb-1">Courts Today</div>
+            <div className="text-xs text-slate-400 mb-1">Courts</div>
             <div className="inline-flex rounded-xl bg-slate-950/80 p-1 border border-slate-700/80">
-              {[1, 2].map((c) => (
+              {[1, 2, 3].map((c) => (
                 <button
                   key={c}
                   onClick={() => handleCourtsChange(c)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                  className={`px-2 py-1 rounded-lg text-xs font-bold transition-all duration-200 active:scale-90 ${
                     poll.courts_available === c
-                      ? "bg-emerald-500 text-slate-950"
+                      ? "bg-emerald-500 text-slate-950 shadow-sm"
                       : "text-slate-400 hover:text-white"
                   }`}
                 >
@@ -300,6 +333,27 @@ export function PollTab({
             </div>
           </div>
         </div>
+
+        {showVenuePicker && (
+          <div className="mt-3 pt-3 border-t border-emerald-500/20 space-y-2.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+              Choose Today&apos;s Venue &amp; Court #
+            </div>
+            <AnimatedVenueSelector
+              value={poll.venue || group.default_venue}
+              options={group.venue_options || ["Home Court", "Indoor Arena", "Community Hall", "Sports Club"]}
+              onChange={(venue) => handleVenueUpdate({ venue })}
+              onAddVenue={(addVenueOption) =>
+                handleVenueUpdate({ venue: addVenueOption, addVenueOption })
+              }
+            />
+            <AnimatedCourtNumberSelector
+              label="Booked Court"
+              value={poll.court_number || 1}
+              onChange={(courtNumber) => handleVenueUpdate({ courtNumber })}
+            />
+          </div>
+        )}
 
         {/* Gear & Quick Action Strip */}
         <div className="mt-4 pt-3.5 border-t border-emerald-500/20 flex flex-wrap items-center justify-between gap-2">
@@ -448,28 +502,20 @@ export function PollTab({
         </div>
 
         {/* Bringing Shuttles + Note */}
-        <div className="flex flex-col sm:flex-row gap-2">
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={() => {
+        <div className="space-y-2">
+          <AnimatedToggle
+            checked={bringingShuttles}
+            label="🪶 I'm Bringing Shuttles"
+            hint="Turn on so the family knows shuttles are covered today"
+            onChange={(next) => {
               if (!currentPlayer) {
                 onNeedAuth();
                 return;
               }
-              const next = !bringingShuttles;
               setBringingShuttles(next);
               castVote(myVote?.status || "in", { bringingShuttles: next });
             }}
-            className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
-              bringingShuttles
-                ? "bg-lime-400/20 border-lime-400 text-lime-200"
-                : "bg-slate-950/70 border-slate-800 text-slate-400"
-            }`}
-          >
-            <Feather className="w-3.5 h-3.5" />
-            {bringingShuttles ? "Bringing Shuttles ✓" : "Bringing Shuttles?"}
-          </button>
+          />
           <input
             type="text"
             value={note}
@@ -480,7 +526,7 @@ export function PollTab({
               }
             }}
             placeholder="Quick note (e.g. joining 10m late)"
-            className="flex-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+            className="w-full rounded-2xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400 transition"
           />
         </div>
       </div>

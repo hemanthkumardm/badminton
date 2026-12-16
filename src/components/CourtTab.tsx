@@ -14,6 +14,7 @@ import {
 import { getCapForTarget } from "@/lib/rules";
 import { buildRotationQueue } from "@/lib/rotation";
 import type { DashboardState, Match, Player } from "@/lib/types";
+import { AnimatedCourtNumberSelector, AnimatedToggle } from "./AnimatedControls";
 
 interface Props {
   state: DashboardState;
@@ -38,7 +39,9 @@ export function CourtTab({ state, onRefresh, notify }: Props) {
     return players.filter((p) => set.has(p.id)).map((p) => p.id);
   }, [inPlayerIds, addedIds, excludedIds, players]);
 
-  const [selectedCourt, setSelectedCourt] = useState<number>(1);
+  const [selectedCourt, setSelectedCourt] = useState<number>(
+    state.poll.court_number || 1
+  );
   const [targetPoints, setTargetPoints] = useState<number>(group.default_target_points || 21);
   const [winByTwo, setWinByTwo] = useState<boolean>(true);
   const [busy, setBusy] = useState(false);
@@ -236,32 +239,21 @@ export function CourtTab({ state, onRefresh, notify }: Props) {
 
       {/* Manual Match Builder */}
       <div className="rounded-3xl bg-slate-900/90 border border-slate-800 p-4 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-              <Swords className="w-4 h-4 text-emerald-400" />
-              Set Up Match (Manual)
-            </h3>
-            <p className="text-[11px] text-slate-400">
-              {presentIds.length} checked in · Tap A or B for 1v1 Singles or 2v2 Doubles
-            </p>
-          </div>
-          <div className="flex gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
-            {[1, 2].map((c) => (
-              <button
-                key={c}
-                onClick={() => setSelectedCourt(c)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-                  selectedCourt === c
-                    ? "bg-emerald-500 text-slate-950"
-                    : "text-slate-400"
-                }`}
-              >
-                Court {c}
-              </button>
-            ))}
-          </div>
+        <div>
+          <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+            <Swords className="w-4 h-4 text-emerald-400" />
+            Set Up Match (Manual)
+          </h3>
+          <p className="text-[11px] text-slate-400">
+            {presentIds.length} checked in · Tap A or B for 1v1 Singles or 2v2 Doubles
+          </p>
         </div>
+
+        <AnimatedCourtNumberSelector
+          label="Court #"
+          value={selectedCourt}
+          onChange={setSelectedCourt}
+        />
 
         {/* Present Players Chips */}
         <div>
@@ -297,39 +289,43 @@ export function CourtTab({ state, onRefresh, notify }: Props) {
         </div>
 
         {/* Target Score */}
-        <div>
-          <div className="text-[11px] font-semibold text-slate-400 mb-1.5">
-            Match Target (Protocol Caps)
+        <div className="space-y-2.5">
+          <div className="text-[11px] font-semibold text-slate-400">
+            Match Target
           </div>
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="grid grid-cols-3 gap-2">
             {[
-              { pts: 21, label: "21 (cap 30)" },
-              { pts: 15, label: "15 (cap 21)" },
-              { pts: 11, label: "11 (cap 15)" },
+              { pts: 21, label: "21 pts", sub: "Cap 30" },
+              { pts: 15, label: "15 pts", sub: "Cap 21" },
+              { pts: 11, label: "11 pts", sub: "Cap 15" },
             ].map((opt) => (
               <button
                 key={opt.pts}
+                type="button"
                 onClick={() => setTargetPoints(opt.pts)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border ${
+                className={`py-2 px-2 rounded-2xl border text-center transition-all duration-200 active:scale-95 ${
                   targetPoints === opt.pts
-                    ? "bg-emerald-500/20 border-emerald-400 text-emerald-200"
-                    : "bg-slate-950/70 border-slate-800 text-slate-300"
+                    ? "bg-emerald-500 text-slate-950 border-emerald-400 shadow-md shadow-emerald-500/20 scale-[1.02]"
+                    : "bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-600"
                 }`}
               >
-                {opt.label}
+                <div className="text-xs font-extrabold">{opt.label}</div>
+                <div
+                  className={`text-[10px] ${
+                    targetPoints === opt.pts ? "text-slate-900 font-bold" : "text-slate-500"
+                  }`}
+                >
+                  {opt.sub}
+                </div>
               </button>
             ))}
-            <button
-              onClick={() => setWinByTwo((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border ${
-                winByTwo
-                  ? "bg-slate-800 border-slate-600 text-slate-200"
-                  : "bg-amber-500/20 border-amber-400 text-amber-200"
-              }`}
-            >
-              {winByTwo ? "Win by 2" : "Sudden Death"}
-            </button>
           </div>
+          <AnimatedToggle
+            checked={winByTwo}
+            label="Win by 2 at Deuce"
+            hint={winByTwo ? "Requires 2-point lead up to the cap" : "Sudden death — first to target wins"}
+            onChange={setWinByTwo}
+          />
         </div>
 
         {/* Manual Team Picker */}

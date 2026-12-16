@@ -1,6 +1,6 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
-import { getTodayDate, hashPin, mapGroup, newId } from "./db";
+import { DEFAULT_VENUE_OPTIONS, getTodayDate, hashPin, mapGroup, newId } from "./db";
 import { buildLeaderboardAndDuos } from "./points";
 import { generateNextMatches } from "./rotation";
 import { checkMatchWinner, computeMatchRewards } from "./rules";
@@ -116,6 +116,10 @@ function docToGroup(data: Record<string, unknown>): Group {
     time_options: Array.isArray(data.time_options)
       ? (data.time_options as string[])
       : JSON.parse(String(data.time_options || "[]")),
+    default_venue: String(data.default_venue || "Indoor Arena"),
+    venue_options: Array.isArray(data.venue_options)
+      ? (data.venue_options as string[])
+      : DEFAULT_VENUE_OPTIONS,
     default_courts: Number(data.default_courts ?? 1),
     default_target_points: Number(data.default_target_points ?? 21),
     win_points: Number(data.win_points ?? 3),
@@ -155,6 +159,8 @@ function docToPoll(data: Record<string, unknown>): Poll {
     time_options: Array.isArray(data.time_options)
       ? (data.time_options as string[])
       : [],
+    venue: String(data.venue || "Indoor Arena"),
+    court_number: Number(data.court_number ?? 1),
     courts_available: Number(data.courts_available ?? 1),
     status: (data.status as Poll["status"]) || "open",
     reminder_note: String(data.reminder_note || ""),
@@ -205,6 +211,8 @@ async function ensureTodayPollFs(db: Firestore, group: Group): Promise<Poll> {
     title: "Today's Family Badminton",
     target_time: group.default_time,
     time_options: group.time_options,
+    venue: group.default_venue,
+    court_number: 1,
     courts_available: group.default_courts,
     status: "open",
     reminder_note: "",
@@ -367,6 +375,8 @@ export const firestoreStore: BadmintonStore = {
       invite_code_upper: inviteCode,
       default_time: input.defaultTime || "18:30",
       time_options: timeOptions,
+      default_venue: "Indoor Arena",
+      venue_options: DEFAULT_VENUE_OPTIONS,
       default_courts: input.defaultCourts || 1,
       default_target_points: input.defaultTargetPoints || 21,
       win_points: 3,
@@ -407,15 +417,27 @@ export const firestoreStore: BadmintonStore = {
     const group = await this.resolveGroup(groupId, null);
     if (!group) throw new StoreException(404, "Group not found");
 
+    const nextVenues = [...group.venue_options];
+    if (input.addVenueOption) {
+      const v = input.addVenueOption.trim().slice(0, 40);
+      if (v && !nextVenues.includes(v)) nextVenues.push(v);
+    }
+    const chosenVenue = (input.defaultVenue || group.default_venue).trim().slice(0, 40);
+    if (chosenVenue && !nextVenues.includes(chosenVenue)) {
+      nextVenues.push(chosenVenue);
+    }
+
     await db
       .collection("groups")
       .doc(group.id)
       .update({
         name: (input.name || group.name).trim(),
         default_time: input.defaultTime || group.default_time,
+        default_venue: chosenVenue || "Indoor Arena",
+        venue_options: nextVenues,
         default_courts: Math.max(
           1,
-          Math.min(2, Number(input.defaultCourts ?? group.default_courts))
+          Math.min(6, Number(input.defaultCourts ?? group.default_courts))
         ),
         default_target_points: [11, 15, 21].includes(
           Number(input.defaultTargetPoints)
@@ -631,6 +653,16 @@ export const firestoreStore: BadmintonStore = {
       }
     }
 
+    if (input.addVenueOption) {
+      const v = input.addVenueOption.trim().slice(0, 40);
+      if (v && !group.venue_options.includes(v)) {
+        await db
+          .collection("groups")
+          .doc(group.id)
+          .update({ venue_options: [...group.venue_options, v] });
+      }
+    }
+
     await db
       .collection("groups")
       .doc(group.id)
@@ -640,9 +672,14 @@ export const firestoreStore: BadmintonStore = {
         title: (input.title ?? poll.title).trim(),
         target_time: input.targetTime ?? poll.target_time,
         time_options: nextOptions,
+        venue: (input.venue ?? poll.venue).trim().slice(0, 40) || group.default_venue,
+        court_number: Math.max(
+          1,
+          Math.min(12, Number(input.courtNumber ?? poll.court_number))
+        ),
         courts_available: Math.max(
           1,
-          Math.min(2, Number(input.courtsAvailable ?? poll.courts_available))
+          Math.min(6, Number(input.courtsAvailable ?? poll.courts_available))
         ),
         status:
           input.status && ["open", "locked", "completed"].includes(input.status)
@@ -676,6 +713,8 @@ export const firestoreStore: BadmintonStore = {
       pollId: poll.id,
       pollDate: poll.poll_date,
       targetTime: poll.target_time,
+      venue: poll.venue,
+      courtNumber: poll.court_number,
       reminderNote: poll.reminder_note,
       inNames,
     };
@@ -796,7 +835,7 @@ export const firestoreStore: BadmintonStore = {
       id,
       group_id: group.id,
       match_date: today,
-      court_number: Math.max(1, Math.min(2, courtNumber)),
+      court_number: Math.max(1, Math.min(12, courtNumber)),
       mode: teamAIds.length === 1 ? "singles" : "doubles",
       format_label: "Manual",
       target_points: pts,

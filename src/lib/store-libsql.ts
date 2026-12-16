@@ -1,4 +1,5 @@
 import {
+  DEFAULT_VENUE_OPTIONS,
   ensureTodayPoll,
   getDb,
   getTodayDate,
@@ -68,16 +69,17 @@ export const libsqlStore: BadmintonStore = {
     const timeOptions = ["06:30", "07:00", "18:00", "18:30", "19:00", "19:30", "21:00"];
     await db.execute({
       sql: `INSERT INTO groups (
-        id, name, invite_code, default_time, time_options, default_courts,
+        id, name, invite_code, default_time, time_options, default_venue, venue_options, default_courts,
         default_target_points, win_points, close_loss_points, close_loss_margin,
         attendance_points, upset_bonus, rating_k_factor, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 3, 1, 3, 1, 1, 0.30, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, 'Indoor Arena', ?, ?, ?, 3, 1, 3, 1, 1, 0.30, ?)`,
       args: [
         groupId,
         input.name,
         inviteCode,
         input.defaultTime || "18:30",
         JSON.stringify(timeOptions),
+        JSON.stringify(DEFAULT_VENUE_OPTIONS),
         input.defaultCourts || 1,
         input.defaultTargetPoints || 21,
         now,
@@ -105,16 +107,28 @@ export const libsqlStore: BadmintonStore = {
     const group = await resolveLibsqlGroup(groupId, null);
     if (!group) throw new StoreException(404, "Group not found");
 
+    const nextVenues = [...group.venue_options];
+    if (input.addVenueOption) {
+      const v = input.addVenueOption.trim().slice(0, 40);
+      if (v && !nextVenues.includes(v)) nextVenues.push(v);
+    }
+    const chosenVenue = (input.defaultVenue || group.default_venue).trim().slice(0, 40);
+    if (chosenVenue && !nextVenues.includes(chosenVenue)) {
+      nextVenues.push(chosenVenue);
+    }
+
     await db.execute({
       sql: `UPDATE groups SET
-        name = ?, default_time = ?, default_courts = ?, default_target_points = ?,
+        name = ?, default_time = ?, default_venue = ?, venue_options = ?, default_courts = ?, default_target_points = ?,
         win_points = ?, close_loss_points = ?, attendance_points = ?,
         upset_bonus = ?, rating_k_factor = ?
        WHERE id = ?`,
       args: [
         (input.name || group.name).trim(),
         input.defaultTime || group.default_time,
-        Math.max(1, Math.min(2, Number(input.defaultCourts ?? group.default_courts))),
+        chosenVenue || "Indoor Arena",
+        JSON.stringify(nextVenues),
+        Math.max(1, Math.min(6, Number(input.defaultCourts ?? group.default_courts))),
         [11, 15, 21].includes(Number(input.defaultTargetPoints))
           ? Number(input.defaultTargetPoints)
           : group.default_target_points,
@@ -359,18 +373,30 @@ export const libsqlStore: BadmintonStore = {
       }
     }
 
+    if (input.addVenueOption) {
+      const v = input.addVenueOption.trim().slice(0, 40);
+      if (v && !group.venue_options.includes(v)) {
+        await db.execute({
+          sql: "UPDATE groups SET venue_options = ? WHERE id = ?",
+          args: [JSON.stringify([...group.venue_options, v]), group.id],
+        });
+      }
+    }
+
     await db.execute({
       sql: `UPDATE polls SET
-        title = ?, target_time = ?, time_options = ?, courts_available = ?,
+        title = ?, target_time = ?, time_options = ?, venue = ?, court_number = ?, courts_available = ?,
         status = ?, reminder_note = ?
        WHERE id = ?`,
       args: [
         (input.title ?? poll.title).trim(),
         input.targetTime ?? poll.target_time,
         JSON.stringify(nextOptions),
+        (input.venue ?? poll.venue).trim().slice(0, 40) || group.default_venue,
+        Math.max(1, Math.min(12, Number(input.courtNumber ?? poll.court_number))),
         Math.max(
           1,
-          Math.min(2, Number(input.courtsAvailable ?? poll.courts_available))
+          Math.min(6, Number(input.courtsAvailable ?? poll.courts_available))
         ),
         input.status && ["open", "locked", "completed"].includes(input.status)
           ? input.status
@@ -399,6 +425,8 @@ export const libsqlStore: BadmintonStore = {
       pollId: poll.id,
       pollDate: poll.poll_date,
       targetTime: poll.target_time,
+      venue: poll.venue,
+      courtNumber: poll.court_number,
       reminderNote: poll.reminder_note,
       inNames: inRows.map((r) => String(r.name)),
     };
@@ -527,7 +555,7 @@ export const libsqlStore: BadmintonStore = {
         id,
         group.id,
         today,
-        Math.max(1, Math.min(2, courtNumber)),
+        Math.max(1, Math.min(12, courtNumber)),
         teamAIds.length === 1 ? "singles" : "doubles",
         pts,
         winByTwo ? 1 : 0,

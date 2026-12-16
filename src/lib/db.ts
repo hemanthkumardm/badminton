@@ -16,6 +16,13 @@ export interface DbExecutor {
   execute(stmt: { sql: string; args?: InValue[] } | string): Promise<ResultSet>;
 }
 
+export const DEFAULT_VENUE_OPTIONS = [
+  "Home Court",
+  "Indoor Arena",
+  "Community Hall",
+  "Sports Club",
+];
+
 declare global {
   var __libsqlClient: Client | undefined;
   var __libsqlInitPromise: Promise<Client> | undefined;
@@ -106,6 +113,8 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
       invite_code TEXT UNIQUE NOT NULL,
       default_time TEXT NOT NULL DEFAULT '18:30',
       time_options TEXT NOT NULL,
+      default_venue TEXT NOT NULL DEFAULT 'Indoor Arena',
+      venue_options TEXT NOT NULL DEFAULT '["Home Court","Indoor Arena","Community Hall","Sports Club"]',
       default_courts INTEGER NOT NULL DEFAULT 1,
       default_target_points INTEGER NOT NULL DEFAULT 21,
       win_points INTEGER NOT NULL DEFAULT 3,
@@ -139,6 +148,8 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
       title TEXT NOT NULL,
       target_time TEXT NOT NULL,
       time_options TEXT NOT NULL,
+      venue TEXT NOT NULL DEFAULT 'Indoor Arena',
+      court_number INTEGER NOT NULL DEFAULT 1,
       courts_available INTEGER NOT NULL DEFAULT 1,
       status TEXT NOT NULL DEFAULT 'open',
       reminder_note TEXT NOT NULL DEFAULT '',
@@ -205,6 +216,20 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
   `);
 
   await seedInitialGroupIfEmpty(client);
+  // Safe additive migrations for existing local SQLite DB files
+  const migrations = [
+    "ALTER TABLE groups ADD COLUMN default_venue TEXT NOT NULL DEFAULT 'Indoor Arena'",
+    `ALTER TABLE groups ADD COLUMN venue_options TEXT NOT NULL DEFAULT '${JSON.stringify(DEFAULT_VENUE_OPTIONS)}'`,
+    "ALTER TABLE polls ADD COLUMN venue TEXT NOT NULL DEFAULT 'Indoor Arena'",
+    "ALTER TABLE polls ADD COLUMN court_number INTEGER NOT NULL DEFAULT 1",
+  ];
+  for (const sql of migrations) {
+    try {
+      await client.execute(sql);
+    } catch {
+      // Column already exists
+    }
+  }
   return client;
 }
 
@@ -267,6 +292,10 @@ export function mapGroup(row: Record<string, unknown>): Group {
     invite_code: String(row.invite_code),
     default_time: String(row.default_time),
     time_options: JSON.parse(String(row.time_options || "[]")),
+    default_venue: String(row.default_venue || "Indoor Arena"),
+    venue_options: row.venue_options
+      ? JSON.parse(String(row.venue_options))
+      : DEFAULT_VENUE_OPTIONS,
     default_courts: Number(row.default_courts),
     default_target_points: Number(row.default_target_points),
     win_points: Number(row.win_points),
@@ -304,6 +333,8 @@ export function mapPoll(row: Record<string, unknown>): Poll {
     title: String(row.title),
     target_time: String(row.target_time),
     time_options: JSON.parse(String(row.time_options || "[]")),
+    venue: String(row.venue || "Indoor Arena"),
+    court_number: Number(row.court_number ?? 1),
     courts_available: Number(row.courts_available),
     status: row.status as Poll["status"],
     reminder_note: String(row.reminder_note || ""),
@@ -391,8 +422,8 @@ export async function ensureTodayPoll(db: DbExecutor, group: Group): Promise<Pol
   const id = newId("poll");
   await db.execute({
     sql: `INSERT OR IGNORE INTO polls (
-      id, group_id, poll_date, title, target_time, time_options, courts_available, status, reminder_note, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', '', ?)`,
+      id, group_id, poll_date, title, target_time, time_options, venue, court_number, courts_available, status, reminder_note, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'open', '', ?)`,
     args: [
       id,
       group.id,
@@ -400,6 +431,7 @@ export async function ensureTodayPoll(db: DbExecutor, group: Group): Promise<Pol
       "Today's Family Badminton",
       group.default_time,
       JSON.stringify(group.time_options),
+      group.default_venue,
       group.default_courts,
       now,
     ],

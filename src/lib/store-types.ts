@@ -49,6 +49,8 @@ export interface BadmintonStore {
     input: {
       name?: string;
       defaultTime?: string;
+      defaultVenue?: string;
+      addVenueOption?: string;
       defaultCourts?: number;
       defaultTargetPoints?: number;
       winPoints?: number;
@@ -97,6 +99,9 @@ export interface BadmintonStore {
       title?: string;
       targetTime?: string;
       addTimeOption?: string;
+      venue?: string;
+      addVenueOption?: string;
+      courtNumber?: number;
       courtsAvailable?: number;
       status?: "open" | "locked" | "completed";
       reminderNote?: string;
@@ -108,6 +113,8 @@ export interface BadmintonStore {
     pollId: string;
     pollDate: string;
     targetTime: string;
+    venue: string;
+    courtNumber: number;
     reminderNote: string;
     inNames: string[];
   } | null>;

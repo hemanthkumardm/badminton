@@ -15,6 +15,8 @@ export interface Group {
   invite_code: string;
   default_time: string;
   time_options: string[];
+  default_venue: string;
+  venue_options: string[];
   default_courts: number;
   default_target_points: number;
   win_points: number;
@@ -48,6 +50,8 @@ export interface Poll {
   title: string;
   target_time: string;
   time_options: string[];
+  venue: string;
+  court_number: number;
   courts_available: number;
   status: "open" | "locked" | "completed";
   reminder_note: string;

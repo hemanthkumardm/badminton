@@ -12,6 +12,11 @@ import {
   Users,
 } from "lucide-react";
 import type { DashboardState } from "@/lib/types";
+import {
+  AnimatedStepper,
+  AnimatedTimeSelector,
+  AnimatedVenueSelector,
+} from "./AnimatedControls";
 
 interface Props {
   state: DashboardState;
@@ -39,6 +44,12 @@ export function ClubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
   // Settings form
   const [gName, setGName] = useState(group.name);
   const [gTime, setGTime] = useState(group.default_time);
+  const [gVenue, setGVenue] = useState(group.default_venue || "Indoor Arena");
+  const [gVenues, setGVenues] = useState<string[]>(
+    group.venue_options?.length
+      ? group.venue_options
+      : ["Home Court", "Indoor Arena", "Community Hall", "Sports Club"]
+  );
   const [gCourts, setGCourts] = useState(group.default_courts);
   const [gTarget, setGTarget] = useState(group.default_target_points);
   const [gWinPts, setGWinPts] = useState(group.win_points);
@@ -144,6 +155,7 @@ export function ClubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
           action: "update_settings",
           name: gName,
           defaultTime: gTime,
+          defaultVenue: gVenue,
           defaultCourts: gCourts,
           defaultTargetPoints: gTarget,
           winPoints: gWinPts,
@@ -384,105 +396,160 @@ export function ClubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
       {/* Club Rules & Protocol Settings */}
       <form
         onSubmit={handleSaveSettings}
-        className="rounded-3xl bg-slate-900/90 border border-slate-800 p-4 space-y-3"
+        className="rounded-3xl bg-slate-900/90 border border-slate-800 p-4 space-y-4"
       >
         <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
           <Settings className="w-4 h-4 text-sky-400" />
-          Scoring Rules & Rating Protocol Settings
+          Club Venue, Time &amp; Scoring Settings
         </h3>
 
-        <div className="grid grid-cols-2 gap-2.5 text-xs">
-          <div className="col-span-2">
-            <label className="text-slate-400 block mb-1">Group Name</label>
+        <div className="space-y-4 text-xs">
+          <div>
+            <label className="text-slate-400 font-semibold block mb-1.5">
+              Group Name
+            </label>
             <input
               type="text"
               value={gName}
               onChange={(e) => setGName(e.target.value)}
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"
+              className="w-full rounded-2xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm font-semibold text-white focus:outline-none focus:border-emerald-400 transition"
             />
           </div>
+
           <div>
-            <label className="text-slate-400 block mb-1">Default Match Time</label>
-            <input
-              type="time"
+            <label className="text-slate-400 font-semibold block mb-1.5">
+              Default Match Time
+            </label>
+            <AnimatedTimeSelector
               value={gTime}
-              onChange={(e) => setGTime(e.target.value)}
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"
+              options={group.time_options}
+              onChange={setGTime}
+              onAddCustom={(slot) => setGTime(slot)}
             />
           </div>
+
           <div>
-            <label className="text-slate-400 block mb-1">Default Courts</label>
-            <select
-              value={gCourts}
-              onChange={(e) => setGCourts(Number(e.target.value))}
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"
-            >
-              <option value={1}>1 Court</option>
-              <option value={2}>2 Courts</option>
-            </select>
+            <label className="text-slate-400 font-semibold block mb-1.5">
+              Default Court Venue
+            </label>
+            <AnimatedVenueSelector
+              value={gVenue}
+              options={gVenues}
+              onChange={setGVenue}
+              onAddVenue={(v) =>
+                setGVenues((prev) => (prev.includes(v) ? prev : [...prev, v]))
+              }
+            />
           </div>
+
+          <AnimatedStepper
+            label="Default Courts Available"
+            value={gCourts}
+            min={1}
+            max={6}
+            onChange={setGCourts}
+          />
+
           <div>
-            <label className="text-slate-400 block mb-1">Default Target Pts</label>
-            <select
-              value={gTarget}
-              onChange={(e) => setGTarget(Number(e.target.value))}
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"
-            >
-              <option value={21}>21 pts (cap 30)</option>
-              <option value={15}>15 pts (cap 21)</option>
-              <option value={11}>11 pts (cap 15)</option>
-            </select>
+            <label className="text-slate-400 font-semibold block mb-1.5">
+              Default Match Target
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { pts: 21, label: "21 pts", sub: "Cap 30" },
+                { pts: 15, label: "15 pts", sub: "Cap 21" },
+                { pts: 11, label: "11 pts", sub: "Cap 15" },
+              ].map((opt) => (
+                <button
+                  key={opt.pts}
+                  type="button"
+                  onClick={() => setGTarget(opt.pts)}
+                  className={`py-2 px-2 rounded-2xl border text-center transition-all duration-200 active:scale-95 ${
+                    gTarget === opt.pts
+                      ? "bg-emerald-500 text-slate-950 border-emerald-400 shadow-md shadow-emerald-500/20 scale-[1.02]"
+                      : "bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-600"
+                  }`}
+                >
+                  <div className="font-extrabold text-xs">{opt.label}</div>
+                  <div
+                    className={`text-[10px] ${
+                      gTarget === opt.pts ? "text-slate-900 font-bold" : "text-slate-500"
+                    }`}
+                  >
+                    {opt.sub}
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
+
           <div>
-            <label className="text-slate-400 block mb-1">Rating K-Factor (0–5)</label>
-            <select
-              value={gKFactor}
-              onChange={(e) => setGKFactor(Number(e.target.value))}
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"
-            >
-              <option value={0.25}>0.25 (Slower)</option>
-              <option value={0.3}>0.30 (Protocol Default)</option>
-              <option value={0.35}>0.35 (Faster)</option>
-            </select>
+            <label className="text-slate-400 font-semibold block mb-1.5">
+              Rating Movement Speed
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { k: 0.25, label: "Steady", sub: "0.25" },
+                { k: 0.3, label: "Balanced", sub: "0.30 (Default)" },
+                { k: 0.35, label: "Fast", sub: "0.35" },
+              ].map((opt) => (
+                <button
+                  key={opt.k}
+                  type="button"
+                  onClick={() => setGKFactor(opt.k)}
+                  className={`py-2 px-2 rounded-2xl border text-center transition-all duration-200 active:scale-95 ${
+                    Math.abs(gKFactor - opt.k) < 0.01
+                      ? "bg-sky-400 text-slate-950 border-sky-300 shadow-md shadow-sky-400/20 scale-[1.02]"
+                      : "bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-600"
+                  }`}
+                >
+                  <div className="font-extrabold text-xs">{opt.label}</div>
+                  <div
+                    className={`text-[10px] font-mono ${
+                      Math.abs(gKFactor - opt.k) < 0.01
+                        ? "text-slate-900 font-bold"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    {opt.sub}
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
-          <div>
-            <label className="text-slate-400 block mb-1">Win Points</label>
-            <input
-              type="number"
-              min="1"
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <AnimatedStepper
+              label="Win Points"
               value={gWinPts}
-              onChange={(e) => setGWinPts(Number(e.target.value))}
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"
+              min={1}
+              max={10}
+              unit="pts"
+              onChange={setGWinPts}
             />
-          </div>
-          <div>
-            <label className="text-slate-400 block mb-1">Close Loss Pts</label>
-            <input
-              type="number"
-              min="0"
+            <AnimatedStepper
+              label="Close Loss Bonus"
               value={gClosePts}
-              onChange={(e) => setGClosePts(Number(e.target.value))}
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"
+              min={0}
+              max={5}
+              unit="pts"
+              onChange={setGClosePts}
             />
-          </div>
-          <div>
-            <label className="text-slate-400 block mb-1">Attendance Pts</label>
-            <input
-              type="number"
-              min="0"
+            <AnimatedStepper
+              label="Attendance Bonus"
               value={gAttPts}
-              onChange={(e) => setGAttPts(Number(e.target.value))}
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"
+              min={0}
+              max={5}
+              unit="pts"
+              onChange={setGAttPts}
             />
-          </div>
-          <div>
-            <label className="text-slate-400 block mb-1">Upset Bonus Pts</label>
-            <input
-              type="number"
-              min="0"
+            <AnimatedStepper
+              label="Upset Bonus"
               value={gUpsetPts}
-              onChange={(e) => setGUpsetPts(Number(e.target.value))}
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"
+              min={0}
+              max={5}
+              unit="pts"
+              onChange={setGUpsetPts}
             />
           </div>
         </div>
@@ -490,7 +557,7 @@ export function ClubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
         <button
           type="submit"
           disabled={savingSettings}
-          className="w-full py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs"
+          className="w-full py-3 rounded-2xl bg-gradient-to-r from-sky-400 to-emerald-400 hover:brightness-105 text-slate-950 font-extrabold text-xs shadow-lg shadow-sky-500/15 transition-all duration-200 active:scale-[0.99]"
         >
           {savingSettings ? "Saving..." : "Save Club Settings"}
         </button>
