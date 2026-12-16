@@ -77,11 +77,21 @@ export function PollTab({
     (p) => voteByPlayer.get(p.id)?.bringing_shuttles
   );
 
-  async function castVote(status: PollStatus, overrideTime?: string) {
+  async function castVote(
+    status: PollStatus,
+    overrides?: {
+      preferredTime?: string;
+      bringingShuttles?: boolean;
+      note?: string;
+    }
+  ) {
     if (!currentPlayer) {
       onNeedAuth();
       return;
     }
+    const nextTime = overrides?.preferredTime ?? selectedTime ?? poll.target_time;
+    const nextShuttles = overrides?.bringingShuttles ?? bringingShuttles;
+    const nextNote = overrides?.note ?? note;
     setSubmitting(true);
     try {
       const res = await fetch("/api/poll/vote", {
@@ -90,9 +100,9 @@ export function PollTab({
         body: JSON.stringify({
           playerId: currentPlayer.id,
           status,
-          preferredTime: overrideTime || selectedTime || poll.target_time,
-          bringingShuttles,
-          note,
+          preferredTime: nextTime,
+          bringingShuttles: nextShuttles,
+          note: nextNote,
         }),
       });
       if (!res.ok) {
@@ -101,13 +111,21 @@ export function PollTab({
         return;
       }
       await onRefresh();
-      notify(
-        status === "in"
-          ? `You're IN for ${formatTime12h(overrideTime || selectedTime)}!`
-          : status === "maybe"
-          ? "Marked as Maybe"
-          : "Marked as Out today"
-      );
+      if (overrides?.bringingShuttles !== undefined) {
+        notify(
+          nextShuttles
+            ? "Marked: You're bringing shuttles 🪶"
+            : "Removed shuttles tag"
+        );
+      } else {
+        notify(
+          status === "in"
+            ? `You're IN for ${formatTime12h(nextTime)}!`
+            : status === "maybe"
+            ? "Marked as Maybe"
+            : "Marked as Out today"
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -388,7 +406,7 @@ export function PollTab({
                   onClick={() => {
                     setSelectedTime(slot);
                     if (myVote?.status === "in" || myVote?.status === "maybe") {
-                      castVote(myVote.status, slot);
+                      castVote(myVote.status, { preferredTime: slot });
                     }
                   }}
                   className={`relative px-2.5 py-2 rounded-xl border text-xs font-semibold transition flex items-center justify-between ${
@@ -433,7 +451,16 @@ export function PollTab({
         <div className="flex flex-col sm:flex-row gap-2">
           <button
             type="button"
-            onClick={() => setBringingShuttles((prev) => !prev)}
+            disabled={submitting}
+            onClick={() => {
+              if (!currentPlayer) {
+                onNeedAuth();
+                return;
+              }
+              const next = !bringingShuttles;
+              setBringingShuttles(next);
+              castVote(myVote?.status || "in", { bringingShuttles: next });
+            }}
             className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
               bringingShuttles
                 ? "bg-lime-400/20 border-lime-400 text-lime-200"
@@ -447,6 +474,11 @@ export function PollTab({
             type="text"
             value={note}
             onChange={(e) => setNote(e.target.value)}
+            onBlur={() => {
+              if (myVote && note !== myVote.note) {
+                castVote(myVote.status, { note });
+              }
+            }}
             placeholder="Quick note (e.g. joining 10m late)"
             className="flex-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white placeholder:text-slate-500"
           />
