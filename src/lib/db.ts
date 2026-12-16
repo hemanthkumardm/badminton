@@ -252,7 +252,6 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
     );
   `);
 
-  await seedInitialGroupIfEmpty(client);
   // Safe additive migrations for existing local SQLite DB files
   const migrations = [
     "ALTER TABLE groups ADD COLUMN default_venue TEXT NOT NULL DEFAULT 'Vision Arena'",
@@ -269,58 +268,6 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
     }
   }
   return client;
-}
-
-async function seedInitialGroupIfEmpty(client: Client) {
-  const row = await queryOne(client, "SELECT COUNT(*) as cnt FROM groups");
-  if (Number(row?.cnt ?? 0) > 0) return;
-
-  const now = new Date().toISOString();
-  const today = getTodayDate();
-  const groupId = "grp_family_default";
-  const timeOptions = ["06:30", "07:00", "18:00", "18:30", "19:00", "19:30", "21:00"];
-
-  await client.execute({
-    sql: `INSERT OR IGNORE INTO groups (
-      id, name, invite_code, default_time, time_options, default_courts,
-      default_target_points, win_points, close_loss_points, close_loss_margin,
-      attendance_points, upset_bonus, rating_k_factor, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    args: [
-      groupId,
-      "Family Smashers",
-      "FAMILY",
-      "18:30",
-      JSON.stringify(timeOptions),
-      1,
-      21,
-      3,
-      1,
-      3,
-      1,
-      1,
-      0.3,
-      now,
-    ],
-  });
-
-  const pollId = newId("poll");
-  await client.execute({
-    sql: `INSERT OR IGNORE INTO polls (
-      id, group_id, poll_date, title, target_time, time_options, courts_available, status, reminder_note, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
-    args: [
-      pollId,
-      groupId,
-      today,
-      "Today's Badminton Session",
-      "18:30",
-      JSON.stringify(timeOptions),
-      1,
-      "Bring water & extra shuttles!",
-      now,
-    ],
-  });
 }
 
 export function mapGroup(row: Record<string, unknown>): Group {

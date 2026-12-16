@@ -54,60 +54,7 @@ function getFirebaseApp(): App {
 }
 
 async function getDb(): Promise<Firestore> {
-  const db = getFirestore(getFirebaseApp());
-  if (!globalThis.__firestoreInitPromise) {
-    globalThis.__firestoreInitPromise = seedDefaultGroupIfEmpty(db).catch(
-      (err) => {
-        globalThis.__firestoreInitPromise = undefined;
-        throw err;
-      }
-    );
-  }
-  await globalThis.__firestoreInitPromise;
-  return db;
-}
-
-async function seedDefaultGroupIfEmpty(db: Firestore): Promise<void> {
-  const snap = await db.collection("groups").limit(1).get();
-  if (!snap.empty) return;
-
-  const now = new Date().toISOString();
-  const today = getTodayDate();
-  const groupId = "grp_family_default";
-  const timeOptions = ["06:30", "07:00", "18:00", "18:30", "19:00", "19:30", "21:00"];
-  const groupRef = db.collection("groups").doc(groupId);
-
-  await groupRef.set({
-    id: groupId,
-    name: "Family Smashers",
-    invite_code: "FAMILY",
-    invite_code_upper: "FAMILY",
-    default_time: "18:30",
-    time_options: timeOptions,
-    default_courts: 1,
-    default_target_points: 21,
-    win_points: 3,
-    close_loss_points: 1,
-    close_loss_margin: 3,
-    attendance_points: 1,
-    upset_bonus: 1,
-    rating_k_factor: 0.3,
-    created_at: now,
-  });
-
-  const pollRef = groupRef.collection("polls").doc(today);
-  await pollRef.set({
-    id: `poll_${today}`,
-    group_id: groupId,
-    poll_date: today,
-    title: "Today's Badminton Session",
-    target_time: "18:30",
-    time_options: timeOptions,
-    courts_available: 1,
-    status: "open",
-    reminder_note: "Bring water & extra shuttles!",
-    created_at: now,
-  });
+  return getFirestore(getFirebaseApp());
 }
 
 function docToGroup(data: Record<string, unknown>): Group {
