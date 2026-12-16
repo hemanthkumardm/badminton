@@ -215,7 +215,7 @@ async function seedInitialGroupIfEmpty(client: Client) {
   const now = new Date().toISOString();
   const today = getTodayDate();
   const groupId = "grp_family_default";
-  const timeOptions = ["06:30", "07:00", "18:00", "18:30", "19:00", "19:30"];
+  const timeOptions = ["06:30", "07:00", "18:00", "18:30", "19:00", "19:30", "21:00"];
 
   await client.execute({
     sql: `INSERT OR IGNORE INTO groups (

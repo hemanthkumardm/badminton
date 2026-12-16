@@ -65,7 +65,7 @@ export const libsqlStore: BadmintonStore = {
       inviteCode = makeInviteCode(input.name);
     }
 
-    const timeOptions = ["06:30", "07:00", "18:00", "18:30", "19:00", "19:30"];
+    const timeOptions = ["06:30", "07:00", "18:00", "18:30", "19:00", "19:30", "21:00"];
     await db.execute({
       sql: `INSERT INTO groups (
         id, name, invite_code, default_time, time_options, default_courts,
