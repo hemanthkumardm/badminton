@@ -267,5 +267,5 @@ export function exportPlayerHistoryCsv(
     ].join(",")
   );
 
-  return [`# SmashFam Stats Export for ${player.name} (${player.player_code})`, header, ...lines].join("\n");
+  return [`# SmashClub Stats Export for ${player.name} (${player.player_code})`, header, ...lines].join("\n");
 }

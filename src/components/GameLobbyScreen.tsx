@@ -104,9 +104,9 @@ export function GameLobbyScreen({
           <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-emerald-500 to-lime-400 flex items-center justify-center text-2xl shadow-lg shadow-emerald-500/20">
             🏸
           </div>
-          <h1 className="text-xl font-black text-white">SmashFam Badminton</h1>
+          <h1 className="text-xl font-black text-white">SmashClub Badminton</h1>
           <p className="text-xs text-emerald-200/80">
-            Join an existing group with its 6-character ID or host a new game
+            Join any club or game with its 6-character ID, or host a new public session
           </p>
         </div>
 
@@ -193,7 +193,7 @@ export function GameLobbyScreen({
                   maxLength={32}
                   value={groupName}
                   onChange={(e) => setGroupName(e.target.value)}
-                  placeholder="e.g. Evening Smashers, Office Crew"
+                  placeholder="e.g. Evening Smashers, Sunday Club, Office Crew"
                   className="w-full rounded-2xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400"
                 />
               </div>

@@ -95,7 +95,7 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
       .then(async (res) => {
         if (!res.ok) {
           const d = await res.json().catch(() => ({}));
-          if (active) setErrorMsg(d.error || "Could not load family group.");
+          if (active) setErrorMsg(d.error || "Could not load club group.");
           return;
         }
         const data = (await res.json()) as DashboardState & { needsGroup?: boolean };
@@ -162,7 +162,7 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
         <div className="text-center space-y-2">
           <div className="text-4xl animate-bounce">🏸</div>
           <p className="text-sm font-semibold text-emerald-300">
-            Loading Family Court...
+            Loading Badminton Court...
           </p>
         </div>
       </div>
@@ -307,7 +307,7 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
               <div className="text-xs text-slate-200 truncate">
                 {installPrompt ? (
                   <span>
-                    <strong className="text-white">Install SmashFam</strong> on your home screen (auto-updates!)
+                    <strong className="text-white">Install SmashClub</strong> on your home screen (auto-updates!)
                   </span>
                 ) : (
                   <span>
@@ -496,7 +496,7 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
                 onClick={() => {
                   const link = `${window.location.origin}/join/${createdGroup.invite_code}`;
                   const msg = encodeURIComponent(
-                    `🏸 Join *${createdGroup.name}* on SmashFam!\nGame ID: *${createdGroup.invite_code}*\n👉 Tap to join & register: ${link}`
+                    `🏸 Join *${createdGroup.name}* on SmashClub!\nGame ID: *${createdGroup.invite_code}*\n👉 Tap to join & register: ${link}`
                   );
                   window.open(`https://wa.me/?text=${msg}`, "_blank");
                 }}

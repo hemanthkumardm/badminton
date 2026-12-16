@@ -13,14 +13,14 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SmashFam — Family Badminton Hub",
+  title: "SmashClub — Badminton Match & Rating Hub",
   description:
-    "Daily RSVP polls, live courtside scoreboard, and 0.00-5.00 player ratings.",
+    "Daily RSVP polls, live courtside scoreboard, friend invites, and 0.00-5.00 player ratings for any badminton club or crew.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "SmashFam",
+    title: "SmashClub",
   },
   icons: {
     icon: [

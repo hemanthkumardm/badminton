@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
       body.inviteCode || null
     );
     if (!group) {
-      return Response.json({ error: "Family group not found" }, { status: 404 });
+      return Response.json({ error: "Club / group not found" }, { status: 404 });
     }
 
     const action = String(body.action || "create");

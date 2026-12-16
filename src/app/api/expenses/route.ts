@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
       null
     );
     if (!group) {
-      return Response.json({ error: "Family group not found" }, { status: 404 });
+      return Response.json({ error: "Club / group not found" }, { status: 404 });
     }
 
     const title = String(body.title || "").trim();

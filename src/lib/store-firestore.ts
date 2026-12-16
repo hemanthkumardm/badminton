@@ -100,7 +100,7 @@ async function seedDefaultGroupIfEmpty(db: Firestore): Promise<void> {
     id: `poll_${today}`,
     group_id: groupId,
     poll_date: today,
-    title: "Today's Family Badminton",
+    title: "Today's Badminton Session",
     target_time: "18:30",
     time_options: timeOptions,
     courts_available: 1,
@@ -274,7 +274,7 @@ async function ensureTodayPollFs(db: Firestore, group: Group): Promise<Poll> {
     id: `poll_${today}`,
     group_id: group.id,
     poll_date: today,
-    title: "Today's Family Badminton",
+    title: "Today's Badminton Session",
     target_time: group.default_time,
     time_options: group.time_options,
     venue: group.default_venue,
@@ -662,7 +662,7 @@ export const firestoreStore: BadmintonStore = {
     if (dup) {
       throw new StoreException(
         409,
-        `"${name}" is already in this family group! Tap their name to claim it.`
+        `"${name}" is already in this group! Tap their name to claim it.`
       );
     }
 
@@ -687,7 +687,7 @@ export const firestoreStore: BadmintonStore = {
     await playersRef.doc(id).set(playerData);
     const createdPlayer = docToPlayer(playerData);
     const groupSnap = await db.collection("groups").doc(groupId).get();
-    const gName = groupSnap.exists ? String(groupSnap.data()!.name) : "SmashFam";
+    const gName = groupSnap.exists ? String(groupSnap.data()!.name) : "SmashClub";
     await upsertPlayerDirectoryFs(
       db,
       buildDirectoryEntry(createdPlayer, gName, [], [createdPlayer])
@@ -714,7 +714,7 @@ export const firestoreStore: BadmintonStore = {
     ) {
       throw new StoreException(
         403,
-        "Only a group admin can remove another family member."
+        "Only a group admin can remove another member."
       );
     }
 
@@ -747,7 +747,7 @@ export const firestoreStore: BadmintonStore = {
   }) {
     const db = await getDb();
     const group = await this.resolveGroup(groupId, null);
-    if (!group) throw new StoreException(404, "Family group not found");
+    if (!group) throw new StoreException(404, "Club / group not found");
 
     const groupRef = db.collection("groups").doc(group.id);
     const playerSnap = await groupRef.collection("players").doc(playerId).get();
@@ -805,7 +805,7 @@ export const firestoreStore: BadmintonStore = {
   async updatePoll(groupId, input) {
     const db = await getDb();
     const group = await this.resolveGroup(groupId, null);
-    if (!group) throw new StoreException(404, "Family group not found");
+    if (!group) throw new StoreException(404, "Club / group not found");
 
     const poll = await ensureTodayPollFs(db, group);
     const nextOptions = [...poll.time_options];
@@ -895,7 +895,7 @@ export const firestoreStore: BadmintonStore = {
   }) {
     const db = await getDb();
     const group = await this.resolveGroup(groupId, null);
-    if (!group) throw new StoreException(404, "Family group not found");
+    if (!group) throw new StoreException(404, "Club / group not found");
 
     const today = getTodayDate();
     const groupRef = db.collection("groups").doc(group.id);
@@ -986,7 +986,7 @@ export const firestoreStore: BadmintonStore = {
   }) {
     const db = await getDb();
     const group = await this.resolveGroup(groupId, null);
-    if (!group) throw new StoreException(404, "Family group not found");
+    if (!group) throw new StoreException(404, "Club / group not found");
 
     const id = newId("m");
     const now = new Date().toISOString();
@@ -1060,7 +1060,7 @@ export const firestoreStore: BadmintonStore = {
         tx.get(groupRef),
         tx.get(matchRef),
       ]);
-      if (!groupSnap.exists) throw new StoreException(404, "Family group not found");
+      if (!groupSnap.exists) throw new StoreException(404, "Club / group not found");
       if (!matchSnap.exists) throw new StoreException(404, "Match not found");
 
       const group = docToGroup(groupSnap.data()!);
@@ -1206,7 +1206,7 @@ export const firestoreStore: BadmintonStore = {
         groupRef.collection("matches").get(),
         groupRef.collection("points_ledger").get(),
       ]);
-      const gName = gSnap.exists ? String(gSnap.data()!.name) : "SmashFam";
+      const gName = gSnap.exists ? String(gSnap.data()!.name) : "SmashClub";
       const allPlayers = pSnap.docs.map((d) => docToPlayer(d.data()));
       const allMatches = mSnap.docs.map((d) => docToMatch(d.data()));
       const ledger = lSnap.docs.map((d) => d.data() as LedgerEntry);
@@ -1293,7 +1293,7 @@ export const firestoreStore: BadmintonStore = {
     if (!dirSnap.exists) {
       throw new StoreException(
         404,
-        `No player found with Player ID "${code}". Ask them to open SmashFam so their ID activates.`
+        `No player found with Player ID "${code}". Ask them to open SmashClub so their ID activates.`
       );
     }
 

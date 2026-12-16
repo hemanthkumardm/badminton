@@ -508,7 +508,7 @@ export function PollTab({
           <AnimatedToggle
             checked={bringingShuttles}
             label="🪶 I'm Bringing Shuttles"
-            hint="Turn on so the family knows shuttles are covered today"
+            hint="Turn on so everyone knows shuttles are covered today"
             onChange={(next) => {
               if (!currentPlayer) {
                 onNeedAuth();
@@ -536,7 +536,7 @@ export function PollTab({
       {/* Reminders & WhatsApp Bridge */}
       <div className="rounded-3xl bg-slate-900/90 border border-slate-800 p-4 space-y-2.5">
         <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
-          Remind & Rally the Family
+          Remind & Rally Your Squad
         </div>
         <div className="grid grid-cols-2 gap-2">
           <button

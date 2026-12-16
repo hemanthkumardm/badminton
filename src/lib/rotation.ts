@@ -107,7 +107,7 @@ function splitFourPlayers(
 
   if (format === "Random") {
     const pick = options[Math.floor(Math.random() * options.length)];
-    return { teamA: pick[0], teamB: pick[1], reason: "Random family shuffle" };
+    return { teamA: pick[0], teamB: pick[1], reason: "Random balanced shuffle" };
   }
 
   let best = options[0];

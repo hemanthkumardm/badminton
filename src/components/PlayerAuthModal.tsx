@@ -214,7 +214,7 @@ export function PlayerAuthModal({
             }`}
           >
             <KeyRound className="w-3.5 h-3.5" />
-            Family Club
+            Club / Game ID
           </button>
         </div>
 
@@ -269,7 +269,7 @@ export function PlayerAuthModal({
                 onClick={() => setTab("register")}
                 className="w-full py-2.5 rounded-xl border border-dashed border-slate-700 text-xs font-semibold text-emerald-300 hover:bg-slate-800/60"
               >
-                + Not on the list? Register as a new family member
+                + Not on the list? Register as a new player
               </button>
             </div>
           )}
@@ -441,7 +441,7 @@ export function PlayerAuthModal({
                       : "bg-slate-800/60 border-slate-700 text-slate-300"
                   }`}
                 >
-                  Create New Family Group
+                  Create New Club / Group
                 </button>
               </div>
 

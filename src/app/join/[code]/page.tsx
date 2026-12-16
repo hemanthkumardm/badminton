@@ -19,7 +19,7 @@ export default function JoinGroupPage({
     <Suspense
       fallback={
         <div className="min-h-screen flex items-center justify-center court-grid text-emerald-300 text-sm font-semibold">
-          🏸 Opening Family Invite...
+          🏸 Opening Game Invite...
         </div>
       }
     >

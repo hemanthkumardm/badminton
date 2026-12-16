@@ -24,13 +24,13 @@ export async function GET() {
   const endHour = String((Number(hh) + 1) % 24).padStart(2, "0");
   const endLocal = `${y}${m}${d}T${endHour}${mm}00`;
 
-  const names = info.inNames.join(", ") || "Family Crew";
+  const names = info.inNames.join(", ") || "Match Squad";
   const ics = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Family Badminton Hub//EN",
+    "PRODID:-//SmashClub Badminton Hub//EN",
     "BEGIN:VEVENT",
-    `UID:${info.pollId}@familybadminton.local`,
+    `UID:${info.pollId}@smashclub.local`,
     `DTSTAMP:${startLocal}`,
     `DTSTART:${startLocal}`,
     `DTEND:${endLocal}`,

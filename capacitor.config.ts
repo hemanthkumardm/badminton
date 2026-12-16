@@ -4,7 +4,7 @@ const serverUrl = process.env.CAPACITOR_SERVER_URL?.trim();
 
 const config: CapacitorConfig = {
   appId: "com.family.smashfam",
-  appName: "SmashFam",
+  appName: "SmashClub",
   webDir: "capacitor-web",
   backgroundColor: "#090f1a",
   android: {

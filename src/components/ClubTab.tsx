@@ -189,10 +189,10 @@ export function ClubTab({
           <div>
             <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
               <QrCode className="w-4 h-4 text-emerald-400" />
-              Family Invite Link & QR
+              Club Invite Link & QR
             </h2>
             <p className="text-[11px] text-slate-400">
-              Share this link or scan courtside so family members join in 5 seconds
+              Share this link or scan courtside so players join in 5 seconds
             </p>
           </div>
           <span className="px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-400/30 font-mono text-xs font-extrabold text-emerald-300">
@@ -205,7 +205,7 @@ export function ClubTab({
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={qrDataUrl}
-              alt="Family Invite QR Code"
+              alt="Club Invite QR Code"
               className="w-28 h-28 rounded-xl bg-white p-1 shrink-0"
             />
           )}
@@ -367,7 +367,7 @@ export function ClubTab({
       <div className="rounded-3xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
         <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
           <Users className="w-4 h-4 text-emerald-400" />
-          Family Roster ({players.length})
+          Club Roster ({players.length})
         </h3>
         <div className="space-y-1.5">
           {players.map((p) => (

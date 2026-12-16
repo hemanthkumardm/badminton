@@ -84,7 +84,7 @@ async function buildFriendSummarySql(
     player_id: friendPlayer.id,
     player_code: friendPlayer.player_code,
     group_id: friendPlayer.group_id,
-    group_name: gRow ? String(gRow.name) : "SmashFam",
+    group_name: gRow ? String(gRow.name) : "SmashClub",
     name: friendPlayer.name,
     avatar: friendPlayer.avatar,
     singles_rating: friendPlayer.singles_rating,
@@ -301,7 +301,7 @@ export const libsqlStore: BadmintonStore = {
     if (dup) {
       throw new StoreException(
         409,
-        `"${name}" is already in this family group! Tap their name to claim it.`
+        `"${name}" is already in this group! Tap their name to claim it.`
       );
     }
 
@@ -355,7 +355,7 @@ export const libsqlStore: BadmintonStore = {
     ) {
       throw new StoreException(
         403,
-        "Only a group admin can remove another family member."
+        "Only a group admin can remove another member."
       );
     }
 
@@ -388,7 +388,7 @@ export const libsqlStore: BadmintonStore = {
   }) {
     const db = await getDb();
     const group = await resolveLibsqlGroup(groupId, null);
-    if (!group) throw new StoreException(404, "Family group not found");
+    if (!group) throw new StoreException(404, "Club / group not found");
 
     const playerRow = await queryOne(
       db,
@@ -474,7 +474,7 @@ export const libsqlStore: BadmintonStore = {
   async updatePoll(groupId, input) {
     const db = await getDb();
     const group = await resolveLibsqlGroup(groupId, null);
-    if (!group) throw new StoreException(404, "Family group not found");
+    if (!group) throw new StoreException(404, "Club / group not found");
 
     const poll = await ensureTodayPoll(db, group);
     const nextOptions = [...poll.time_options];
@@ -556,7 +556,7 @@ export const libsqlStore: BadmintonStore = {
   }) {
     const db = await getDb();
     const group = await resolveLibsqlGroup(groupId, null);
-    if (!group) throw new StoreException(404, "Family group not found");
+    if (!group) throw new StoreException(404, "Club / group not found");
 
     const today = getTodayDate();
     const [allPlayerRows, todayRows] = await Promise.all([
@@ -649,7 +649,7 @@ export const libsqlStore: BadmintonStore = {
   }) {
     const db = await getDb();
     const group = await resolveLibsqlGroup(groupId, null);
-    if (!group) throw new StoreException(404, "Family group not found");
+    if (!group) throw new StoreException(404, "Club / group not found");
 
     const id = newId("m");
     const now = new Date().toISOString();
@@ -685,7 +685,7 @@ export const libsqlStore: BadmintonStore = {
   async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB }) {
     const db = await getDb();
     const group = await resolveLibsqlGroup(groupId, null);
-    if (!group) throw new StoreException(404, "Family group not found");
+    if (!group) throw new StoreException(404, "Club / group not found");
 
     const row = await queryOne(
       db,
@@ -926,7 +926,7 @@ export const libsqlStore: BadmintonStore = {
     if (!friendRow) {
       throw new StoreException(
         404,
-        `No player found with Player ID "${code}". Ask them to open SmashFam so their ID activates.`
+        `No player found with Player ID "${code}". Ask them to open SmashClub so their ID activates.`
       );
     }
 

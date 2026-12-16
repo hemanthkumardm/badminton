@@ -243,7 +243,7 @@ export function PlayerHubTab({
 
   const sharePlayerIdWhatsApp = () => {
     const appUrl = typeof window !== "undefined" ? window.location.origin : "";
-    const text = `Add me on SmashFam Badminton!\nPlayer: ${currentPlayer.avatar} ${currentPlayer.name}\nMy Player ID: *${currentPlayer.player_code}*\nDoubles: ${currentPlayer.doubles_rating.toFixed(2)} | Singles: ${currentPlayer.singles_rating.toFixed(2)}\nOpen app: ${appUrl}`;
+    const text = `Add me on SmashClub Badminton!\nPlayer: ${currentPlayer.avatar} ${currentPlayer.name}\nMy Player ID: *${currentPlayer.player_code}*\nDoubles: ${currentPlayer.doubles_rating.toFixed(2)} | Singles: ${currentPlayer.singles_rating.toFixed(2)}\nOpen app: ${appUrl}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
   };
 
@@ -253,7 +253,7 @@ export function PlayerHubTab({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `smashfam-${currentPlayer.name.toLowerCase().replace(/\s+/g, "-")}-${currentPlayer.player_code}.csv`;
+    a.download = `smashclub-${currentPlayer.name.toLowerCase().replace(/\s+/g, "-")}-${currentPlayer.player_code}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     showToast("Downloaded your stats CSV!");

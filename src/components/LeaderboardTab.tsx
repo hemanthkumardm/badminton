@@ -48,7 +48,7 @@ export function LeaderboardTab({ state, notify }: Props) {
         ? `🤝 *Best Duo:* ${bestDuo.avatars[0]}${bestDuo.names[0]} & ${bestDuo.avatars[1]}${bestDuo.names[1]} (${bestDuo.wins}W-${bestDuo.games - bestDuo.wins}L, ${bestDuo.winRate}%)`
         : null,
       "",
-      "*📊 Family Leaderboard:*",
+      "*📊 Club Leaderboard:*",
       ...topFive.map(
         (s, idx) =>
           `${idx + 1}. ${s.player.avatar} ${s.player.name} — ${s.points} pts | D: ${s.player.doubles_rating.toFixed(
@@ -79,7 +79,7 @@ export function LeaderboardTab({ state, notify }: Props) {
           <div>
             <h2 className="text-base font-extrabold text-white flex items-center gap-2">
               <Trophy className="w-4 h-4 text-amber-400" />
-              Family Standings & Ratings
+              Club Standings & Ratings
             </h2>
             <p className="text-[11px] text-slate-400">
               Singles & Doubles rated separately on the 0.00–5.00 scale
@@ -213,12 +213,12 @@ export function LeaderboardTab({ state, notify }: Props) {
         </div>
       </div>
 
-      {/* Best Family Duos */}
+      {/* Best Partner Duos */}
       {topDuos.length > 0 && (
         <div className="rounded-3xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
           <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
             <Users className="w-4 h-4 text-sky-400" />
-            Best Family Partner Duos
+            Best Partner Duos
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {topDuos.map((d) => (
@@ -270,7 +270,7 @@ export function LeaderboardTab({ state, notify }: Props) {
       <div className="rounded-3xl bg-slate-900/70 border border-slate-800 p-4 space-y-2.5 text-xs text-slate-300">
         <div className="font-bold text-emerald-300 flex items-center gap-1.5">
           <Info className="w-4 h-4" />
-          How Family Ratings &amp; Points Work
+          How Ratings &amp; Points Work
         </div>
         <ul className="space-y-1.5 text-xs text-slate-300/90 leading-relaxed list-disc pl-4">
           <li>

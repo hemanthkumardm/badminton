@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
     const groupId = cookieStore.get(GROUP_COOKIE)?.value;
     const group = await store.resolveGroup(groupId, null);
     if (!group) {
-      return Response.json({ error: "Family group not found" }, { status: 404 });
+      return Response.json({ error: "Club / group not found" }, { status: 404 });
     }
 
     const cookiePlayerId = cookieStore.get(PLAYER_COOKIE)?.value ?? null;
@@ -55,7 +55,7 @@ export async function PATCH(request: NextRequest) {
     const groupId = cookieStore.get(GROUP_COOKIE)?.value;
     const group = await store.resolveGroup(groupId, null);
     if (!group) {
-      return Response.json({ error: "Family group not found" }, { status: 404 });
+      return Response.json({ error: "Club / group not found" }, { status: 404 });
     }
 
     await store.updatePoll(group.id, body);

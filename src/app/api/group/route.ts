@@ -56,7 +56,7 @@ export async function POST(request: NextRequest) {
       const group = await store.resolveGroup(null, code);
       if (!group || group.invite_code.toUpperCase() !== code) {
         return Response.json(
-          { error: `No family group found for code "${code}".` },
+          { error: `No club or group found for code "${code}".` },
           { status: 404 }
         );
       }

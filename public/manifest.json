@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "SmashFam — Family Badminton Hub",
-  "short_name": "SmashFam",
-  "description": "Daily RSVP polls, live courtside scoreboard, and 0.00-5.00 player ratings for your family badminton group.",
+  "name": "SmashClub — Badminton Match & Rating Hub",
+  "short_name": "SmashClub",
+  "description": "Daily RSVP polls, live courtside scoreboard, friend tracking, and 0.00-5.00 player ratings for badminton clubs, friends, and public groups.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

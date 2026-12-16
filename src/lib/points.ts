@@ -349,7 +349,7 @@ export function buildLeaderboardAndDuos(params: {
           id: "shuttle_hero",
           icon: "🪶",
           label: "Shuttle Hero",
-          detail: "Brought shuttles for the family",
+          detail: "Brought shuttles for the session",
         });
       }
       if (maxGames >= 3 && matchesPlayed === maxGames) {
