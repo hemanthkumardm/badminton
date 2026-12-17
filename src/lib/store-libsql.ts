@@ -1144,11 +1144,11 @@ export const libsqlStore: BadmintonStore = {
     });
   },
 
-  async createSettlement({ groupId, fromPlayerId, toPlayerId, amount, method }) {
+  async createSettlement({ groupId, fromPlayerId, toPlayerId, amount, method, syncOnly }) {
     if (!fromPlayerId || !toPlayerId || fromPlayerId === toPlayerId) {
       throw new StoreException(400, "Pick two different players.");
     }
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!syncOnly && (!Number.isFinite(amount) || amount <= 0)) {
       throw new StoreException(400, "Amount must be positive.");
     }
     const db = await getDb();
@@ -1201,22 +1201,24 @@ export const libsqlStore: BadmintonStore = {
     }
 
     const id = newId("set");
-    const cleanAmount = Math.round(amount * 100) / 100;
-    await db.execute({
-      sql: `INSERT INTO settlements (
-        id, group_id, from_player_id, to_player_id, amount, method, covers_expenses, settled_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      args: [
-        id,
-        groupId,
-        fromPlayerId,
-        toPlayerId,
-        cleanAmount,
-        chosenMethod,
-        coveredAnyExpense ? 1 : 0,
-        settledAt,
-      ],
-    });
+    const cleanAmount = Math.round(Math.max(0, amount) * 100) / 100;
+    if (!syncOnly) {
+      await db.execute({
+        sql: `INSERT INTO settlements (
+          id, group_id, from_player_id, to_player_id, amount, method, covers_expenses, settled_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          id,
+          groupId,
+          fromPlayerId,
+          toPlayerId,
+          cleanAmount,
+          chosenMethod,
+          coveredAnyExpense ? 1 : 0,
+          settledAt,
+        ],
+      });
+    }
     return {
       id,
       group_id: groupId,
@@ -1224,7 +1226,7 @@ export const libsqlStore: BadmintonStore = {
       to_player_id: toPlayerId,
       amount: cleanAmount,
       method: chosenMethod,
-      covers_expenses: coveredAnyExpense,
+      covers_expenses: coveredAnyExpense || Boolean(syncOnly),
       settled_at: settledAt,
     };
   },

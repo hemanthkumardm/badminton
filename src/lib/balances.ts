@@ -108,4 +108,27 @@ export function computeUpdatedPaymentState(
   return { paidIds, paidDetails };
 }
 
+/**
+ * Counts how many individual expense shares remain unmarked between two players.
+ */
+export function countUnmarkedMutualSplits(
+  playerA: string,
+  playerB: string,
+  expenses: Expense[]
+): number {
+  let count = 0;
+  for (const exp of expenses) {
+    const aOwesB =
+      exp.paid_by_player_id === playerB &&
+      exp.split_player_ids.includes(playerA) &&
+      !exp.paid_player_ids.includes(playerA);
+    const bOwesA =
+      exp.paid_by_player_id === playerA &&
+      exp.split_player_ids.includes(playerB) &&
+      !exp.paid_player_ids.includes(playerB);
+    if (aOwesB || bOwesA) count += 1;
+  }
+  return count;
+}
+
 export { round2 };

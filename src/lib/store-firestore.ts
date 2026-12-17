@@ -1430,11 +1430,11 @@ export const firestoreStore: BadmintonStore = {
       .delete();
   },
 
-  async createSettlement({ groupId, fromPlayerId, toPlayerId, amount, method }) {
+  async createSettlement({ groupId, fromPlayerId, toPlayerId, amount, method, syncOnly }) {
     if (!fromPlayerId || !toPlayerId || fromPlayerId === toPlayerId) {
       throw new StoreException(400, "Pick two different players.");
     }
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!syncOnly && (!Number.isFinite(amount) || amount <= 0)) {
       throw new StoreException(400, "Amount must be positive.");
     }
     const db = await getDb();
@@ -1491,12 +1491,14 @@ export const firestoreStore: BadmintonStore = {
       group_id: groupId,
       from_player_id: fromPlayerId,
       to_player_id: toPlayerId,
-      amount: Math.round(amount * 100) / 100,
+      amount: Math.round(Math.max(0, amount) * 100) / 100,
       method: chosenMethod,
-      covers_expenses: coveredAnyExpense,
+      covers_expenses: coveredAnyExpense || Boolean(syncOnly),
       settled_at: settledAt,
     };
-    updates.push(groupRef.collection("settlements").doc(id).set(settlement));
+    if (!syncOnly) {
+      updates.push(groupRef.collection("settlements").doc(id).set(settlement));
+    }
     await Promise.all(updates);
     return settlement;
   },

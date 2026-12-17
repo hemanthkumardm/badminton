@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { IndianRupee, Save, UserCog, X } from "lucide-react";
-import { computePeerBalances } from "@/lib/balances";
+import { computePeerBalances, countUnmarkedMutualSplits } from "@/lib/balances";
 import type { DashboardState, PaymentMethod } from "@/lib/types";
 
 interface Props {
@@ -67,6 +67,32 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
       }
       await onRefresh();
       notify(`Marked paid (${method}).`);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function syncOffsetSplits(peerId: string) {
+    if (!currentPlayer) return;
+    setBusyId(peerId);
+    try {
+      const res = await fetch("/api/settlements", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "sync_offset",
+          fromPlayerId: currentPlayer.id,
+          toPlayerId: peerId,
+          amount: 0,
+          method,
+        }),
+      });
+      if (!res.ok) {
+        notify("Could not sync splits.");
+        return;
+      }
+      await onRefresh();
+      notify("Mutual splits marked paid everywhere!");
     } finally {
       setBusyId(null);
     }
@@ -228,6 +254,11 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
                   const balance = balances.get(peer.id) ?? 0;
                   const owesMe = balance < -0.005;
                   const iOwe = balance > 0.005;
+                  const unmarked = countUnmarkedMutualSplits(
+                    currentPlayer.id,
+                    peer.id,
+                    expenses
+                  );
                   return (
                     <div
                       key={peer.id}
@@ -243,14 +274,18 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
                               ? "text-rose-300"
                               : owesMe
                                 ? "text-emerald-300"
-                                : "text-slate-500"
+                                : unmarked > 0
+                                  ? "text-amber-300"
+                                  : "text-slate-500"
                           }`}
                         >
                           {iOwe
                             ? `You owe ₹${balance.toFixed(2)}`
                             : owesMe
                               ? `Owes you ₹${Math.abs(balance).toFixed(2)}`
-                              : "Settled"}
+                              : unmarked > 0
+                                ? `Balanced (${unmarked} split${unmarked > 1 ? "s" : ""} unmarked)`
+                                : "Settled & Paid ✓"}
                         </div>
                       </div>
                       {iOwe || owesMe ? (
@@ -262,9 +297,18 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
                         >
                           {busyId === peer.id ? "Saving…" : "Mark paid"}
                         </button>
+                      ) : unmarked > 0 ? (
+                        <button
+                          type="button"
+                          disabled={busyId === peer.id}
+                          onClick={() => syncOffsetSplits(peer.id)}
+                          className="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 text-[11px] font-extrabold disabled:opacity-60 shrink-0"
+                        >
+                          {busyId === peer.id ? "Saving…" : "Mark Paid ✓"}
+                        </button>
                       ) : (
-                        <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-400 shrink-0">
-                          Paid
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-300 shrink-0">
+                          Paid ✓
                         </span>
                       )}
                     </div>

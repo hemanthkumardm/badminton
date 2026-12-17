@@ -98,15 +98,19 @@ export function BadmintonApp() {
 
   const hasLiveMatch = Boolean(state?.matches.some((m) => m.status === "live"));
   useEffect(() => {
-    const interval = setInterval(
-      () => {
-        if (document.visibilityState === "visible") {
-          void fetchState();
-        }
-      },
-      hasLiveMatch ? 2500 : 10000
-    );
-    return () => clearInterval(interval);
+    const syncNow = () => {
+      if (document.visibilityState === "visible") {
+        void fetchState();
+      }
+    };
+    const interval = setInterval(syncNow, hasLiveMatch ? 2000 : 3500);
+    window.addEventListener("focus", syncNow);
+    document.addEventListener("visibilitychange", syncNow);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", syncNow);
+      document.removeEventListener("visibilitychange", syncNow);
+    };
   }, [fetchState, hasLiveMatch]);
 
   if (loading) {
@@ -163,6 +167,7 @@ export function BadmintonApp() {
             <button
               onClick={() => {
                 if (state.currentPlayer) {
+                  void fetchState();
                   setProfileOpen(true);
                 } else {
                   setAuthModalOpen(true);
@@ -302,6 +307,7 @@ export function BadmintonApp() {
 
       {profileOpen && (
         <ProfilePanel
+          key={state.currentPlayer?.id || "anon"}
           state={state}
           onClose={() => setProfileOpen(false)}
           onOpenAuth={() => {

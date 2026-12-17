@@ -13,6 +13,7 @@ export async function POST(request: NextRequest) {
       toPlayerId: String(body.toPlayerId || ""),
       amount: Number(body.amount || 0),
       method: body.method === "Cash" ? "Cash" : "UPI",
+      syncOnly: body.action === "sync_offset" || Boolean(body.syncOnly),
     });
 
     return Response.json({ settlement }, { status: 201 });

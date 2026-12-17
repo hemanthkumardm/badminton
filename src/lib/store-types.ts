@@ -197,6 +197,7 @@ export interface BadmintonStore {
     toPlayerId: string;
     amount: number;
     method?: PaymentMethod;
+    syncOnly?: boolean;
   }): Promise<Settlement>;
 
   updatePlayerUpi(input: {
