@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import {
   Calculator,
+  CalendarDays,
   CheckCircle2,
   Clock,
   Lock,
@@ -14,6 +15,7 @@ import {
   computeAllPairBalances,
   computeExpenseCalculationSummary,
 } from "@/lib/balances";
+import { shiftIsoDate } from "@/lib/date";
 import type { DashboardState } from "@/lib/types";
 
 interface Props {
@@ -29,12 +31,22 @@ function formatShortDate(iso: string): string {
 }
 
 export function SplitTab({ state, onRefresh, notify }: Props) {
-  const { players, expenses, settlements, currentPlayer } = state;
+  const { players, expenses, settlements, currentPlayer, todayDate } = state;
+  const [selectedDate, setSelectedDate] = useState(todayDate);
+  const [dateFilter, setDateFilter] = useState<string>("all");
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
   const [paidBy, setPaidBy] = useState("");
   const [excludedIds, setExcludedIds] = useState<string[]>([]);
   const [filter, setFilter] = useState<"all" | "unpaid" | "settled">("all");
+
+  const yesterdayDate = useMemo(() => shiftIsoDate(todayDate, -1), [todayDate]);
+  const twoDaysAgoDate = useMemo(() => shiftIsoDate(todayDate, -2), [todayDate]);
+  const expenseDates = useMemo(() => {
+    const uniq = Array.from(new Set(expenses.map((e) => e.expense_date)));
+    uniq.sort((a, b) => b.localeCompare(a));
+    return uniq;
+  }, [expenses]);
 
   const playerMap = useMemo(
     () => new Map(players.map((p) => [p.id, p])),
@@ -81,6 +93,7 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
         amount: value,
         paidByPlayerId: effectivePaidBy,
         splitPlayerIds: splitIds,
+        expenseDate: selectedDate,
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -126,6 +139,7 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
   const settledExpensesCount = expenses.length - unpaidExpensesCount;
 
   const visibleExpenses = expenses.filter((exp) => {
+    if (dateFilter !== "all" && exp.expense_date !== dateFilter) return false;
     const allPaid = exp.split_player_ids.every((id) =>
       exp.paid_player_ids.includes(id)
     );
@@ -209,13 +223,54 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
 
       {/* Add New Split */}
       <section className="rounded-3xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
-        <h2 className="text-base font-extrabold text-white flex items-center gap-2">
-          <Receipt className="w-4 h-4 text-lime-400" />
-          Add Split
-        </h2>
-        <p className="text-[11px] text-slate-400">
-          Share court or shuttle money. Tap people on the list to include or exclude them.
-        </p>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+              <Receipt className="w-4 h-4 text-lime-400" />
+              Add Split
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              Pick date, then share court or shuttle money.
+            </p>
+          </div>
+          {selectedDate !== todayDate && (
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+              Backdating {selectedDate.slice(5)}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { date: todayDate, label: "Today" },
+            { date: yesterdayDate, label: "Yesterday" },
+            { date: twoDaysAgoDate, label: "2 days ago" },
+          ].map((opt) => (
+            <button
+              key={opt.date}
+              type="button"
+              onClick={() => setSelectedDate(opt.date)}
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${
+                selectedDate === opt.date
+                  ? "bg-emerald-500 border-emerald-400 text-slate-950"
+                  : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+          <div className="flex-1 min-w-[140px] flex items-center gap-1.5 rounded-xl bg-slate-950 border border-slate-800 px-2.5 py-1">
+            <CalendarDays className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <input
+              type="date"
+              max={todayDate}
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value || todayDate)}
+              aria-label="Split date"
+              className="w-full bg-transparent text-xs text-white focus:outline-none"
+            />
+          </div>
+        </div>
 
         <form onSubmit={handleAdd} className="space-y-2.5">
           <div className="grid grid-cols-3 gap-2">
@@ -309,27 +364,59 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
 
       {/* Filter Bar */}
       {expenses.length > 0 && (
-        <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-900/90 border border-slate-800 p-1.5 text-xs font-bold">
-          {(
-            [
-              { id: "all", label: `All (${expenses.length})` },
-              { id: "unpaid", label: `Unpaid (${unpaidExpensesCount})` },
-              { id: "settled", label: `Settled (${settledExpensesCount})` },
-            ] as const
-          ).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setFilter(f.id)}
-              className={`py-2 rounded-xl transition ${
-                filter === f.id
-                  ? "bg-emerald-500 text-slate-950"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+        <div className="space-y-2">
+          <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-900/90 border border-slate-800 p-1.5 text-xs font-bold">
+            {(
+              [
+                { id: "all", label: `All (${expenses.length})` },
+                { id: "unpaid", label: `Unpaid (${unpaidExpensesCount})` },
+                { id: "settled", label: `Settled (${settledExpensesCount})` },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilter(f.id)}
+                className={`py-2 rounded-xl transition ${
+                  filter === f.id
+                    ? "bg-emerald-500 text-slate-950"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {expenseDates.length > 1 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setDateFilter("all")}
+                className={`px-2.5 py-1 rounded-xl border shrink-0 transition ${
+                  dateFilter === "all"
+                    ? "bg-sky-500/20 border-sky-400 text-sky-200"
+                    : "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
+                }`}
+              >
+                All dates
+              </button>
+              {expenseDates.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setDateFilter(d)}
+                  className={`px-2.5 py-1 rounded-xl border shrink-0 transition ${
+                    dateFilter === d
+                      ? "bg-sky-500/20 border-sky-400 text-sky-200"
+                      : "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {d === todayDate ? "Today" : d === yesterdayDate ? "Yesterday" : d.slice(5)}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -487,49 +574,134 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
             {calc.memberSummaries.map((row) => (
               <div
                 key={row.player.id}
-                className="flex items-center justify-between rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs gap-2"
+                className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs space-y-1"
               >
-                <div className="min-w-0">
-                  <div className="font-semibold text-white truncate">
-                    {row.player.avatar} {row.player.name}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">
+                      {row.player.avatar} {row.player.name}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-mono">
+                      Paid ₹{row.paidOut.toFixed(2)} · Share ₹{row.totalShare.toFixed(2)}
+                    </div>
                   </div>
-                  <div className="text-[10px] text-slate-400 font-mono">
-                    Paid ₹{row.paidOut.toFixed(2)} · Share ₹{row.totalShare.toFixed(2)}
-                  </div>
-                </div>
-                <span
-                  className={`font-mono font-bold text-xs shrink-0 ${
-                    row.netBalance > 0.01
-                      ? "text-rose-300"
+                  <span
+                    className={`font-mono font-bold text-xs shrink-0 ${
+                      row.netBalance > 0.01
+                        ? "text-rose-300"
+                        : row.netBalance < -0.01
+                          ? "text-emerald-300"
+                          : "text-slate-400"
+                    }`}
+                  >
+                    {row.netBalance > 0.01
+                      ? `Owes ₹${row.netBalance.toFixed(2)}`
                       : row.netBalance < -0.01
-                        ? "text-emerald-300"
-                        : "text-slate-400"
-                  }`}
-                >
-                  {row.netBalance > 0.01
-                    ? `Owes ₹${row.netBalance.toFixed(2)}`
-                    : row.netBalance < -0.01
-                      ? `Gets ₹${Math.abs(row.netBalance).toFixed(2)}`
-                      : "Settled ✓"}
-                </span>
+                        ? `Gets ₹${Math.abs(row.netBalance).toFixed(2)}`
+                        : "Owes nothing ✓"}
+                  </span>
+                </div>
+                {row.paidEntries.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {row.paidEntries.map((entry) => (
+                      <span
+                        key={entry.expenseId}
+                        className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300"
+                      >
+                        {entry.date} · {entry.title}: ₹{entry.amount.toFixed(0)} (₹
+                        {entry.share.toFixed(2)} × {entry.splitCount})
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>
 
-          {calc.offsetEvents.length > 0 && (
-            <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-3 space-y-1">
-              <div className="text-[11px] font-bold text-emerald-300">
-                Auto-Offset Equal Ties (Marked Paid)
+          {calc.pairExplanations.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[11px] font-bold text-sky-300">
+                Detailed Pair Summary (Date &amp; Reason)
               </div>
-              {calc.offsetEvents.map((ev, idx) => (
+              {calc.pairExplanations.map((pair) => {
+                const isBalanced = pair.status !== "owes";
+                return (
+                  <div
+                    key={pair.pairKey}
+                    className={`rounded-2xl border p-3 space-y-1.5 ${
+                      pair.status === "balanced_offset"
+                        ? "bg-emerald-500/10 border-emerald-500/30"
+                        : pair.status === "balanced_upi"
+                          ? "bg-sky-500/10 border-sky-500/30"
+                          : "bg-amber-500/10 border-amber-500/30"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-white truncate">
+                        {pair.playerA.avatar} {pair.playerA.name} ↔{" "}
+                        {pair.playerB.avatar} {pair.playerB.name}
+                      </div>
+                      <span
+                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
+                          isBalanced
+                            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                            : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                        }`}
+                      >
+                        {pair.status === "balanced_offset"
+                          ? "Equally distributed ✓"
+                          : pair.status === "balanced_upi"
+                            ? "Settled UPI ✓"
+                            : `${pair.debtorName} owes ₹${pair.netAmount.toFixed(2)}`}
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-200">
+                      {pair.reason}
+                    </p>
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {pair.entries.map((ent, idx) => (
+                        <span
+                          key={`${pair.pairKey}-${idx}`}
+                          className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-950/70 border border-slate-800 text-slate-300"
+                        >
+                          {ent.date} · {ent.payerName} paid ₹{ent.paidAmount.toFixed(0)} (
+                          {ent.title}) → {ent.otherName}&apos;s ₹{ent.share.toFixed(2)}{" "}
+                          <span
+                            className={
+                              ent.settledHow === "Pending"
+                                ? "text-amber-300 font-bold"
+                                : "text-emerald-300 font-bold"
+                            }
+                          >
+                            [{ent.settledHow}]
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {calc.timelineRows.length > 0 && (
+            <div className="rounded-2xl bg-slate-950/70 border border-slate-800 p-3 space-y-1.5">
+              <div className="text-[11px] font-bold text-slate-300">
+                Date &amp; Reason History
+              </div>
+              {calc.timelineRows.map((row) => (
                 <div
-                  key={`${ev.expenseId}-${idx}`}
-                  className="text-[11px] text-emerald-100/90"
+                  key={row.expenseId}
+                  className="text-[11px] text-slate-300 flex items-start justify-between gap-2"
                 >
-                  🤝 {ev.otherName} ↔ {ev.payerName}:{" "}
-                  <span className="font-mono font-bold">₹{ev.amount.toFixed(2)}</span>{" "}
-                  <span className="text-emerald-300/75">
-                    ({ev.title} · {ev.date})
+                  <span className="min-w-0">
+                    <span className="font-mono text-slate-400">{row.date}</span> ·{" "}
+                    <span className="font-semibold text-white">{row.title}</span> —{" "}
+                    {row.payerAvatar} {row.payerName} paid ₹{row.amount.toFixed(0)} (₹
+                    {row.share.toFixed(2)} × {row.splitCount})
+                    {row.unpaidNames.length === 0
+                      ? " · All settled ✓"
+                      : ` · Unpaid: ${row.unpaidNames.join(", ")}`}
                   </span>
                 </div>
               ))}
@@ -547,7 +719,8 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
                   className="flex items-center justify-between text-[11px] text-slate-300 gap-2"
                 >
                   <span className="truncate">
-                    {line.debtorName} → {line.creditorName} ({line.title} · {line.formula})
+                    {line.date} · {line.debtorName} → {line.creditorName} ({line.title} ·{" "}
+                    {line.formula})
                   </span>
                   <span className="font-mono font-bold text-amber-300 shrink-0">
                     ₹{line.amount.toFixed(2)}

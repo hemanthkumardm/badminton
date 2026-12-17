@@ -180,6 +180,7 @@ export interface BadmintonStore {
     amount: number;
     paidByPlayerId: string;
     splitPlayerIds: string[];
+    expenseDate?: string;
   }): Promise<Expense>;
 
   updateExpensePayments(input: {

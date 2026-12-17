@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { IndianRupee, Save, UserCog, X } from "lucide-react";
 import { computePeerBalances, countUnmarkedMutualSplits } from "@/lib/balances";
-import type { DashboardState, PaymentMethod } from "@/lib/types";
+import type { DashboardState } from "@/lib/types";
 
 interface Props {
   state: DashboardState;
@@ -18,7 +18,6 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [upiInput, setUpiInput] = useState(currentPlayer?.upi_id || "");
   const [savingUpi, setSavingUpi] = useState(false);
-  const [method, setMethod] = useState<PaymentMethod>("UPI");
 
   const playerMap = useMemo(() => new Map(players.map((p) => [p.id, p])), [players]);
   const balances = useMemo(
@@ -57,7 +56,7 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
           fromPlayerId,
           toPlayerId,
           amount: Math.round(Math.abs(balance) * 100) / 100,
-          method,
+          method: "UPI",
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -66,7 +65,7 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
         return;
       }
       await onRefresh();
-      notify(`Marked paid (${method}).`);
+      notify("Marked paid (UPI).");
     } finally {
       setBusyId(null);
     }
@@ -84,7 +83,7 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
           fromPlayerId: currentPlayer.id,
           toPlayerId: peerId,
           amount: 0,
-          method,
+          method: "UPI",
         }),
       });
       if (!res.ok) {
@@ -228,20 +227,9 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
 
                 <div className="flex items-center justify-between text-[11px] text-slate-400">
                   <span>Payment method</span>
-                  <div className="inline-flex rounded-lg bg-slate-900 p-0.5 border border-slate-800 font-bold">
-                    {(["UPI", "Cash"] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setMethod(m)}
-                        className={`px-2 py-0.5 rounded-md ${
-                          method === m ? "bg-emerald-500 text-slate-950" : "text-slate-400"
-                        }`}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
+                  <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold">
+                    UPI only
+                  </span>
                 </div>
 
                 {peers.length === 0 && (

@@ -24,6 +24,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (body.method === "Cash") {
+      return Response.json(
+        { error: "Only UPI payments are supported." },
+        { status: 400 }
+      );
+    }
+
     const store = getStore();
     const group = await store.ensureStaticGroup();
 
@@ -32,7 +39,7 @@ export async function POST(request: NextRequest) {
       fromPlayerId,
       toPlayerId,
       amount: Number(body.amount || 0),
-      method: body.method === "Cash" ? "Cash" : "UPI",
+      method: "UPI",
       syncOnly: body.action === "sync_offset" || Boolean(body.syncOnly),
     });
 

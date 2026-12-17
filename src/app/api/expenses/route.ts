@@ -15,6 +15,10 @@ export async function POST(request: NextRequest) {
     const splitPlayerIds: string[] = Array.isArray(body.splitPlayerIds)
       ? body.splitPlayerIds.map(String)
       : [];
+    const expenseDate =
+      typeof body.expenseDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.expenseDate)
+        ? body.expenseDate
+        : undefined;
 
     if (!title || amount <= 0 || !paidByPlayerId || splitPlayerIds.length === 0) {
       return Response.json(
@@ -29,6 +33,7 @@ export async function POST(request: NextRequest) {
       amount,
       paidByPlayerId,
       splitPlayerIds,
+      expenseDate,
     });
 
     return Response.json({ expense }, { status: 201 });
@@ -54,7 +59,12 @@ export async function PATCH(request: NextRequest) {
     const paidPlayerIds: string[] = Array.isArray(body.paidPlayerIds)
       ? body.paidPlayerIds.map(String)
       : [];
-    const method = body.method === "Cash" ? "Cash" : "UPI";
+    if (body.method === "Cash") {
+      return Response.json(
+        { error: "Only UPI payments are supported." },
+        { status: 400 }
+      );
+    }
     if (!expenseId) {
       return Response.json({ error: "Expense ID required" }, { status: 400 });
     }
@@ -62,7 +72,7 @@ export async function PATCH(request: NextRequest) {
       groupId: group.id,
       expenseId,
       paidPlayerIds,
-      method,
+      method: "UPI",
       actorPlayerId: cookiePlayerId,
     });
     return Response.json({ expense });

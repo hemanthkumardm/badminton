@@ -202,11 +202,21 @@ export function computeAutoTieUpdates(
   };
 }
 
+export interface MemberContributionLine {
+  expenseId: string;
+  date: string;
+  title: string;
+  amount: number;
+  splitCount: number;
+  share: number;
+}
+
 export interface MemberCalculationRow {
   player: Player;
   paidOut: number;
   totalShare: number;
   netBalance: number; // > 0 owes, < 0 gets back
+  paidEntries: MemberContributionLine[];
 }
 
 export interface OffsetEventRow {
@@ -228,6 +238,51 @@ export interface PendingCalculationRow {
   date: string;
 }
 
+export interface ExpenseTimelineRow {
+  expenseId: string;
+  date: string;
+  title: string;
+  amount: number;
+  payerName: string;
+  payerAvatar: string;
+  splitCount: number;
+  share: number;
+  paidCount: number;
+  unpaidNames: string[];
+  offsetNames: string[];
+}
+
+export interface PairExplanationRow {
+  pairKey: string;
+  playerA: Player;
+  playerB: Player;
+  status: "balanced_offset" | "balanced_upi" | "owes";
+  debtorName?: string;
+  creditorName?: string;
+  netAmount: number;
+  reason: string;
+  entries: {
+    date: string;
+    title: string;
+    payerName: string;
+    otherName: string;
+    paidAmount: number;
+    share: number;
+    settledHow: "Offset" | "UPI" | "Pending";
+  }[];
+}
+
+function fmtAmt(n: number): string {
+  const r = round2(n);
+  return Number.isInteger(r) ? `₹${r.toFixed(0)}` : `₹${r.toFixed(2)}`;
+}
+
+function joinClauses(items: string[]): string {
+  if (items.length <= 1) return items[0] || "";
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
 /**
  * Builds full calculation breakdown shown below the Split cards.
  */
@@ -240,16 +295,26 @@ export function computeExpenseCalculationSummary(
   memberSummaries: MemberCalculationRow[];
   offsetEvents: OffsetEventRow[];
   pendingLines: PendingCalculationRow[];
+  timelineRows: ExpenseTimelineRow[];
+  pairExplanations: PairExplanationRow[];
 } {
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const totalSpent = round2(expenses.reduce((s, e) => s + e.amount, 0));
 
   const paidOutMap = new Map<string, number>();
   const shareMap = new Map<string, number>();
+  const paidEntriesByPlayer = new Map<string, MemberContributionLine[]>();
   const offsetEvents: OffsetEventRow[] = [];
   const pendingLines: PendingCalculationRow[] = [];
+  const timelineRows: ExpenseTimelineRow[] = [];
 
-  for (const exp of expenses) {
+  const chronologicalExpenses = [...expenses].sort(
+    (a, b) =>
+      a.expense_date.localeCompare(b.expense_date) ||
+      a.created_at.localeCompare(b.created_at)
+  );
+
+  for (const exp of chronologicalExpenses) {
     paidOutMap.set(
       exp.paid_by_player_id,
       (paidOutMap.get(exp.paid_by_player_id) ?? 0) + exp.amount
@@ -257,16 +322,36 @@ export function computeExpenseCalculationSummary(
     const count = exp.split_player_ids.length;
     if (count === 0) continue;
     const share = round2(exp.amount / count);
-    const payerName = playerMap.get(exp.paid_by_player_id)?.name ?? "?";
+    const payer = playerMap.get(exp.paid_by_player_id);
+    const payerName = payer?.name ?? "?";
+
+    const list = paidEntriesByPlayer.get(exp.paid_by_player_id) ?? [];
+    list.push({
+      expenseId: exp.id,
+      date: exp.expense_date,
+      title: exp.title,
+      amount: exp.amount,
+      splitCount: count,
+      share,
+    });
+    paidEntriesByPlayer.set(exp.paid_by_player_id, list);
+
+    const unpaidNames: string[] = [];
+    const offsetNames: string[] = [];
+    let paidCount = 0;
 
     for (const pid of exp.split_player_ids) {
       shareMap.set(pid, (shareMap.get(pid) ?? 0) + share);
-      if (pid === exp.paid_by_player_id) continue;
+      const isPayer = pid === exp.paid_by_player_id;
+      const isPaid = isPayer || exp.paid_player_ids.includes(pid);
+      if (isPaid) paidCount += 1;
+      if (isPayer) continue;
 
       const otherName = playerMap.get(pid)?.name ?? "?";
       const detail = exp.paid_details?.[pid];
       if (exp.paid_player_ids.includes(pid)) {
         if (detail?.method === "Offset") {
+          offsetNames.push(otherName);
           offsetEvents.push({
             expenseId: exp.id,
             payerName,
@@ -277,6 +362,7 @@ export function computeExpenseCalculationSummary(
           });
         }
       } else {
+        unpaidNames.push(otherName);
         pendingLines.push({
           expenseId: exp.id,
           debtorName: otherName,
@@ -287,6 +373,142 @@ export function computeExpenseCalculationSummary(
           date: exp.expense_date,
         });
       }
+    }
+
+    timelineRows.push({
+      expenseId: exp.id,
+      date: exp.expense_date,
+      title: exp.title,
+      amount: exp.amount,
+      payerName,
+      payerAvatar: payer?.avatar ?? "🏸",
+      splitCount: count,
+      share,
+      paidCount,
+      unpaidNames,
+      offsetNames,
+    });
+  }
+
+  const pairExplanations: PairExplanationRow[] = [];
+  for (let i = 0; i < players.length; i++) {
+    const a = players[i];
+    const aPeerMap = computePeerBalances(a.id, expenses, settlements);
+
+    for (let j = i + 1; j < players.length; j++) {
+      const b = players[j];
+      const aCoveredForB: {
+        date: string;
+        title: string;
+        paidAmount: number;
+        share: number;
+        settledHow: "Offset" | "UPI" | "Pending";
+      }[] = [];
+      const bCoveredForA: {
+        date: string;
+        title: string;
+        paidAmount: number;
+        share: number;
+        settledHow: "Offset" | "UPI" | "Pending";
+      }[] = [];
+
+      for (const exp of chronologicalExpenses) {
+        const count = exp.split_player_ids.length;
+        if (count === 0) continue;
+        const share = round2(exp.amount / count);
+        if (exp.paid_by_player_id === a.id && exp.split_player_ids.includes(b.id)) {
+          const isPaid = exp.paid_player_ids.includes(b.id);
+          const method = exp.paid_details?.[b.id]?.method;
+          aCoveredForB.push({
+            date: exp.expense_date,
+            title: exp.title,
+            paidAmount: exp.amount,
+            share,
+            settledHow: !isPaid ? "Pending" : method === "Offset" ? "Offset" : "UPI",
+          });
+        } else if (exp.paid_by_player_id === b.id && exp.split_player_ids.includes(a.id)) {
+          const isPaid = exp.paid_player_ids.includes(a.id);
+          const method = exp.paid_details?.[a.id]?.method;
+          bCoveredForA.push({
+            date: exp.expense_date,
+            title: exp.title,
+            paidAmount: exp.amount,
+            share,
+            settledHow: !isPaid ? "Pending" : method === "Offset" ? "Offset" : "UPI",
+          });
+        }
+      }
+
+      if (aCoveredForB.length === 0 && bCoveredForA.length === 0) continue;
+
+      const net = round2(aPeerMap.get(b.id) ?? 0); // >0 => A owes B, <0 => B owes A
+      const totalAForB = round2(aCoveredForB.reduce((s, e) => s + e.share, 0));
+      const totalBForA = round2(bCoveredForA.reduce((s, e) => s + e.share, 0));
+
+      const formatList = (
+        payerName: string,
+        list: typeof aCoveredForB
+      ): string =>
+        joinClauses(
+          list.map(
+            (e) =>
+              `on ${e.date} ${payerName} paid ${fmtAmt(e.paidAmount)} for ${e.title} (${fmtAmt(e.share)} share)`
+          )
+        );
+
+      let status: PairExplanationRow["status"] = "balanced_upi";
+      let debtorName: string | undefined;
+      let creditorName: string | undefined;
+      let reason = "";
+
+      if (Math.abs(net) < 0.01) {
+        if (aCoveredForB.length > 0 && bCoveredForA.length > 0) {
+          if (Math.abs(totalAForB - totalBForA) < 0.01) {
+            status = "balanced_offset";
+            reason = `Since ${formatList(a.name, aCoveredForB)} and ${formatList(b.name, bCoveredForA)}, both shares (${fmtAmt(totalAForB)} each) are equally distributed — both owe nothing.`;
+          } else {
+            status = "balanced_upi";
+            reason = `Since ${formatList(a.name, aCoveredForB)} (${fmtAmt(totalAForB)}) and ${formatList(b.name, bCoveredForA)} (${fmtAmt(totalBForA)}), the balance was settled via UPI — both owe nothing.`;
+          }
+        } else if (aCoveredForB.length > 0) {
+          status = "balanced_upi";
+          reason = `Since ${formatList(a.name, aCoveredForB)}, ${b.name} paid their ${fmtAmt(totalAForB)} share via UPI — both owe nothing.`;
+        } else {
+          status = "balanced_upi";
+          reason = `Since ${formatList(b.name, bCoveredForA)}, ${a.name} paid their ${fmtAmt(totalBForA)} share via UPI — both owe nothing.`;
+        }
+      } else {
+        status = "owes";
+        const aOwesB = net > 0;
+        debtorName = aOwesB ? a.name : b.name;
+        creditorName = aOwesB ? b.name : a.name;
+        const amt = Math.abs(net);
+        if (aCoveredForB.length > 0 && bCoveredForA.length > 0) {
+          const debtorEntries = aOwesB ? aCoveredForB : bCoveredForA;
+          const creditorEntries = aOwesB ? bCoveredForA : aCoveredForB;
+          reason = `Since ${formatList(creditorName, creditorEntries)} and ${formatList(debtorName, debtorEntries)}, mutual shares partially cancel and ${debtorName} still owes ${creditorName} ${fmtAmt(amt)}.`;
+        } else {
+          const creditorEntries = aOwesB ? bCoveredForA : aCoveredForB;
+          reason = `Since ${formatList(creditorName, creditorEntries)}, ${debtorName} owes ${creditorName} ${fmtAmt(amt)}.`;
+        }
+      }
+
+      const combinedEntries = [
+        ...aCoveredForB.map((e) => ({ ...e, payerName: a.name, otherName: b.name })),
+        ...bCoveredForA.map((e) => ({ ...e, payerName: b.name, otherName: a.name })),
+      ].sort((x, y) => x.date.localeCompare(y.date));
+
+      pairExplanations.push({
+        pairKey: `${a.id}_${b.id}`,
+        playerA: a,
+        playerB: b,
+        status,
+        debtorName,
+        creditorName,
+        netAmount: Math.abs(net),
+        reason,
+        entries: combinedEntries,
+      });
     }
   }
 
@@ -301,11 +523,19 @@ export function computeExpenseCalculationSummary(
         paidOut: round2(paidOutMap.get(p.id) ?? 0),
         totalShare: round2(shareMap.get(p.id) ?? 0),
         netBalance: Math.abs(net) < 0.01 ? 0 : net,
+        paidEntries: paidEntriesByPlayer.get(p.id) ?? [],
       };
     })
     .filter((r) => r.paidOut > 0 || r.totalShare > 0 || Math.abs(r.netBalance) > 0);
 
-  return { totalSpent, memberSummaries, offsetEvents, pendingLines };
+  return {
+    totalSpent,
+    memberSummaries,
+    offsetEvents,
+    pendingLines,
+    timelineRows,
+    pairExplanations,
+  };
 }
 
 export { round2 };

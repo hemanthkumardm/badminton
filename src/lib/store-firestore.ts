@@ -1376,10 +1376,14 @@ export const firestoreStore: BadmintonStore = {
     return { match: updatedMatch };
   },
 
-  async createExpense({ groupId, title, amount, paidByPlayerId, splitPlayerIds }) {
+  async createExpense({ groupId, title, amount, paidByPlayerId, splitPlayerIds, expenseDate }) {
     const db = await getDb();
     const id = newId("exp");
     const now = new Date().toISOString();
+    const resolvedDate =
+      expenseDate && /^\d{4}-\d{2}-\d{2}$/.test(expenseDate)
+        ? expenseDate
+        : getTodayDate();
     const groupRef = db.collection("groups").doc(groupId);
     const existingSnap = await groupRef.collection("expenses").get();
     const existingExpenses = existingSnap.docs.map((d) =>
@@ -1389,7 +1393,7 @@ export const firestoreStore: BadmintonStore = {
     const rawExpense: Expense = {
       id,
       group_id: groupId,
-      expense_date: getTodayDate(),
+      expense_date: resolvedDate,
       title,
       amount: Math.round(amount * 100) / 100,
       paid_by_player_id: paidByPlayerId,
@@ -1444,7 +1448,7 @@ export const firestoreStore: BadmintonStore = {
     const { paidIds, paidDetails } = computeUpdatedPaymentState(
       current,
       paidPlayerIds,
-      method === "Cash" ? "Cash" : "UPI"
+      method === "Offset" ? "Offset" : "UPI"
     );
     await ref.update({ paid_player_ids: paidIds, paid_details: paidDetails });
     return { ...current, paid_player_ids: paidIds, paid_details: paidDetails };
@@ -1460,7 +1464,7 @@ export const firestoreStore: BadmintonStore = {
       .delete();
   },
 
-  async createSettlement({ groupId, fromPlayerId, toPlayerId, amount, method, syncOnly }) {
+  async createSettlement({ groupId, fromPlayerId, toPlayerId, amount, syncOnly }) {
     if (!fromPlayerId || !toPlayerId || fromPlayerId === toPlayerId) {
       throw new StoreException(400, "Pick two different players.");
     }
@@ -1479,7 +1483,7 @@ export const firestoreStore: BadmintonStore = {
       throw new StoreException(404, "Player not found.");
     }
 
-    const chosenMethod = method === "Cash" ? "Cash" : "UPI";
+    const chosenMethod = "UPI" as const;
     const settledAt = new Date().toISOString();
     let coveredAnyExpense = false;
     const updates: Promise<unknown>[] = [];

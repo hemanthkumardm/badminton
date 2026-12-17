@@ -437,6 +437,20 @@ export function mapLedger(row: Record<string, unknown>): LedgerEntry {
   };
 }
 
+function normalizePaidDetails(
+  raw: Record<string, PaymentRecord>
+): Record<string, PaymentRecord> {
+  const out: Record<string, PaymentRecord> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    if (!val || typeof val !== "object") continue;
+    out[key] = {
+      method: val.method === "Offset" ? "Offset" : "UPI",
+      paid_at: String(val.paid_at || ""),
+    };
+  }
+  return out;
+}
+
 export function mapExpense(row: Record<string, unknown>): Expense {
   const paidBy = String(row.paid_by_player_id);
   const splitIds: string[] = JSON.parse(String(row.split_player_ids || "[]"));
@@ -469,7 +483,7 @@ export function mapExpense(row: Record<string, unknown>): Expense {
     paid_by_player_id: paidBy,
     split_player_ids: splitIds,
     paid_player_ids: paidIds,
-    paid_details: paidDetails,
+    paid_details: normalizePaidDetails(paidDetails),
     created_at: String(row.created_at),
   };
 }
@@ -481,7 +495,7 @@ export function mapSettlement(row: Record<string, unknown>): Settlement {
     from_player_id: String(row.from_player_id),
     to_player_id: String(row.to_player_id),
     amount: Number(row.amount),
-    method: row.method === "Cash" ? "Cash" : "UPI",
+    method: "UPI",
     covers_expenses: Boolean(row.covers_expenses),
     settled_at: String(row.settled_at),
   };
@@ -511,7 +525,7 @@ export function normalizeExpense(raw: Partial<Expense> & Record<string, unknown>
     paid_by_player_id: paidBy,
     split_player_ids: splitIds,
     paid_player_ids: paidIds,
-    paid_details: rawDetails,
+    paid_details: normalizePaidDetails(rawDetails),
     created_at: String(raw.created_at),
   };
 }
