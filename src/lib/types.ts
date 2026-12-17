@@ -114,7 +114,7 @@ export interface LedgerEntry {
   created_at: string;
 }
 
-export type PaymentMethod = "UPI" | "Cash";
+export type PaymentMethod = "UPI" | "Cash" | "Offset";
 
 export interface PaymentRecord {
   method: PaymentMethod;

@@ -21,7 +21,7 @@ import {
 } from "./db";
 import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
-import { computeUpdatedPaymentState } from "./balances";
+import { computeAutoTieUpdates, computeUpdatedPaymentState } from "./balances";
 import { generateNextMatches } from "./rotation";
 import { checkMatchWinner, computeMatchRewards } from "./rules";
 import { getDashboardState as getLibsqlDashboardState, resolveGroup as resolveLibsqlGroup } from "./state";
@@ -1094,23 +1094,62 @@ export const libsqlStore: BadmintonStore = {
     const id = newId("exp");
     const now = new Date().toISOString();
     const today = getTodayDate();
+    const existingRows = await queryAll(
+      db,
+      "SELECT * FROM expenses WHERE group_id = ?",
+      [groupId]
+    );
+    const existingExpenses = existingRows.map(mapExpense);
+
+    const rawExpense = {
+      id,
+      group_id: groupId,
+      expense_date: today,
+      title,
+      amount: Math.round(amount * 100) / 100,
+      paid_by_player_id: paidByPlayerId,
+      split_player_ids: splitPlayerIds,
+      paid_player_ids: [paidByPlayerId],
+      paid_details: {},
+      created_at: now,
+    };
+
+    const { updatedNewExpense, matchedExistingUpdates } = computeAutoTieUpdates(
+      rawExpense,
+      existingExpenses,
+      now
+    );
 
     await db.execute({
       sql: `INSERT INTO expenses (
         id, group_id, expense_date, title, amount, paid_by_player_id, split_player_ids, paid_player_ids, paid_details, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
-        id,
-        groupId,
-        today,
-        title,
-        Math.round(amount * 100) / 100,
-        paidByPlayerId,
-        JSON.stringify(splitPlayerIds),
-        JSON.stringify([paidByPlayerId]),
-        now,
+        updatedNewExpense.id,
+        updatedNewExpense.group_id,
+        updatedNewExpense.expense_date,
+        updatedNewExpense.title,
+        updatedNewExpense.amount,
+        updatedNewExpense.paid_by_player_id,
+        JSON.stringify(updatedNewExpense.split_player_ids),
+        JSON.stringify(updatedNewExpense.paid_player_ids),
+        JSON.stringify(updatedNewExpense.paid_details),
+        updatedNewExpense.created_at,
       ],
     });
+
+    for (const u of matchedExistingUpdates) {
+      await db.execute({
+        sql: "UPDATE expenses SET paid_player_ids = ?, paid_details = ? WHERE id = ? AND group_id = ?",
+        args: [
+          JSON.stringify(u.paidIds),
+          JSON.stringify(u.paidDetails),
+          u.expense.id,
+          groupId,
+        ],
+      });
+    }
+
     const row = await queryOne(db, "SELECT * FROM expenses WHERE id = ?", [id]);
     return mapExpense(row!);
   },

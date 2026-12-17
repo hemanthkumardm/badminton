@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import {
+  Calculator,
   CheckCheck,
   CheckCircle2,
   Clock,
@@ -9,8 +10,12 @@ import {
   Receipt,
   Trash2,
 } from "lucide-react";
-import { computeAllPairBalances, type PairDebt } from "@/lib/balances";
-import type { DashboardState, PaymentMethod } from "@/lib/types";
+import {
+  computeAllPairBalances,
+  computeExpenseCalculationSummary,
+  type PairDebt,
+} from "@/lib/balances";
+import type { DashboardState } from "@/lib/types";
 
 interface Props {
   state: DashboardState;
@@ -31,7 +36,7 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
   const [paidBy, setPaidBy] = useState("");
   const [excludedIds, setExcludedIds] = useState<string[]>([]);
   const [filter, setFilter] = useState<"all" | "unpaid" | "settled">("all");
-  const [method, setMethod] = useState<PaymentMethod>("UPI");
+  const [method, setMethod] = useState<"UPI" | "Cash">("UPI");
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const playerMap = useMemo(
@@ -41,6 +46,11 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
 
   const pairDebts = useMemo(
     () => computeAllPairBalances(players, expenses, settlements),
+    [players, expenses, settlements]
+  );
+
+  const calc = useMemo(
+    () => computeExpenseCalculationSummary(players, expenses, settlements),
     [players, expenses, settlements]
   );
 
@@ -566,6 +576,100 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
             ? "No splits yet."
             : `No ${filter} splits found.`}
         </p>
+      )}
+
+      {/* Calculation Summary Breakdown */}
+      {expenses.length > 0 && (
+        <section className="rounded-3xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-extrabold text-white flex items-center gap-1.5">
+                <Calculator className="w-4 h-4 text-sky-400" />
+                Calculation Summary
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Who paid out, each person&apos;s share, auto-offset ties &amp; net balance
+              </p>
+            </div>
+            <span className="text-xs font-mono font-extrabold px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800 text-emerald-300">
+              Total ₹{calc.totalSpent.toFixed(2)}
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            {calc.memberSummaries.map((row) => (
+              <div
+                key={row.player.id}
+                className="flex items-center justify-between rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold text-white truncate">
+                    {row.player.avatar} {row.player.name}
+                  </div>
+                  <div className="text-[10px] text-slate-400 font-mono">
+                    Paid ₹{row.paidOut.toFixed(2)} · Share ₹{row.totalShare.toFixed(2)}
+                  </div>
+                </div>
+                <span
+                  className={`font-mono font-bold text-xs shrink-0 ${
+                    row.netBalance > 0.01
+                      ? "text-rose-300"
+                      : row.netBalance < -0.01
+                        ? "text-emerald-300"
+                        : "text-slate-400"
+                  }`}
+                >
+                  {row.netBalance > 0.01
+                    ? `Owes ₹${row.netBalance.toFixed(2)}`
+                    : row.netBalance < -0.01
+                      ? `Gets ₹${Math.abs(row.netBalance).toFixed(2)}`
+                      : "Settled ✓"}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {calc.offsetEvents.length > 0 && (
+            <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-3 space-y-1">
+              <div className="text-[11px] font-bold text-emerald-300">
+                Auto-Offset Equal Ties (Marked Paid)
+              </div>
+              {calc.offsetEvents.map((ev, idx) => (
+                <div
+                  key={`${ev.expenseId}-${idx}`}
+                  className="text-[11px] text-emerald-100/90"
+                >
+                  🤝 {ev.otherName} ↔ {ev.payerName}:{" "}
+                  <span className="font-mono font-bold">₹{ev.amount.toFixed(2)}</span>{" "}
+                  <span className="text-emerald-300/75">
+                    ({ev.title} · {ev.date})
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {calc.pendingLines.length > 0 && (
+            <div className="rounded-2xl bg-slate-950/70 border border-slate-800 p-3 space-y-1">
+              <div className="text-[11px] font-bold text-amber-300">
+                Unpaid Line-by-Line Calculation
+              </div>
+              {calc.pendingLines.map((line, idx) => (
+                <div
+                  key={`${line.expenseId}-${idx}`}
+                  className="flex items-center justify-between text-[11px] text-slate-300 gap-2"
+                >
+                  <span className="truncate">
+                    {line.debtorName} → {line.creditorName} ({line.title} · {line.formula})
+                  </span>
+                  <span className="font-mono font-bold text-amber-300 shrink-0">
+                    ₹{line.amount.toFixed(2)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       )}
     </div>
   );

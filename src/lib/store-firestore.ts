@@ -1,6 +1,6 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
-import { computeUpdatedPaymentState } from "./balances";
+import { computeAutoTieUpdates, computeUpdatedPaymentState } from "./balances";
 import { DEFAULT_VENUE_OPTIONS, generateSixCharCode, getTodayDate, hashPin, mapGroup, newId, normalizeExpense, STATIC_GROUP_ID, STATIC_GROUP_NAME, STATIC_INVITE_CODE } from "./db";
 import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
@@ -1380,7 +1380,13 @@ export const firestoreStore: BadmintonStore = {
     const db = await getDb();
     const id = newId("exp");
     const now = new Date().toISOString();
-    const expense: Expense = {
+    const groupRef = db.collection("groups").doc(groupId);
+    const existingSnap = await groupRef.collection("expenses").get();
+    const existingExpenses = existingSnap.docs.map((d) =>
+      normalizeExpense(d.data() as Expense & Record<string, unknown>)
+    );
+
+    const rawExpense: Expense = {
       id,
       group_id: groupId,
       expense_date: getTodayDate(),
@@ -1392,13 +1398,24 @@ export const firestoreStore: BadmintonStore = {
       paid_details: {},
       created_at: now,
     };
-    await db
-      .collection("groups")
-      .doc(groupId)
-      .collection("expenses")
-      .doc(id)
-      .set(expense);
-    return expense;
+
+    const { updatedNewExpense, matchedExistingUpdates } = computeAutoTieUpdates(
+      rawExpense,
+      existingExpenses,
+      now
+    );
+
+    await Promise.all([
+      groupRef.collection("expenses").doc(id).set(updatedNewExpense),
+      ...matchedExistingUpdates.map((u) =>
+        groupRef.collection("expenses").doc(u.expense.id).update({
+          paid_player_ids: u.paidIds,
+          paid_details: u.paidDetails,
+        })
+      ),
+    ]);
+
+    return updatedNewExpense;
   },
 
   async updateExpensePayments({ groupId, expenseId, paidPlayerIds, method }) {

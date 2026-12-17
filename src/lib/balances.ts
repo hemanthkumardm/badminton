@@ -131,4 +131,181 @@ export function countUnmarkedMutualSplits(
   return count;
 }
 
+/**
+ * Automatically matches equal opposing unpaid shares on a newly created expense
+ * (e.g., A paid ₹150 split 4 ways = ₹37.50, and B previously paid ₹150 split 4 ways = ₹37.50),
+ * marking both mutual shares as paid with method "Offset" and paid_at = nowIso.
+ */
+export function computeAutoTieUpdates(
+  newExpense: Expense,
+  existingExpenses: Expense[],
+  nowIso: string
+): {
+  updatedNewExpense: Expense;
+  matchedExistingUpdates: { expense: Expense; paidIds: string[]; paidDetails: Record<string, PaymentRecord> }[];
+} {
+  const newCount = newExpense.split_player_ids.length;
+  if (newCount === 0 || newExpense.amount <= 0) {
+    return { updatedNewExpense: newExpense, matchedExistingUpdates: [] };
+  }
+  const newShare = round2(newExpense.amount / newCount);
+  const newPaidSet = new Set(newExpense.paid_player_ids);
+  const newDetails: Record<string, PaymentRecord> = { ...newExpense.paid_details };
+  const matchedExistingUpdates: {
+    expense: Expense;
+    paidIds: string[];
+    paidDetails: Record<string, PaymentRecord>;
+  }[] = [];
+
+  const sortedExisting = [...existingExpenses].sort((a, b) =>
+    a.created_at.localeCompare(b.created_at)
+  );
+  const usedPrevExpenseIds = new Set<string>();
+
+  for (const otherId of newExpense.split_player_ids) {
+    if (otherId === newExpense.paid_by_player_id || newPaidSet.has(otherId)) continue;
+
+    const matchPrev = sortedExisting.find((prev) => {
+      if (usedPrevExpenseIds.has(prev.id)) return false;
+      if (prev.paid_by_player_id !== otherId) return false;
+      if (!prev.split_player_ids.includes(newExpense.paid_by_player_id)) return false;
+      if (prev.paid_player_ids.includes(newExpense.paid_by_player_id)) return false;
+      const prevShare = round2(prev.amount / Math.max(1, prev.split_player_ids.length));
+      return Math.abs(prevShare - newShare) < 0.01;
+    });
+
+    if (matchPrev) {
+      usedPrevExpenseIds.add(matchPrev.id);
+      newPaidSet.add(otherId);
+      newDetails[otherId] = { method: "Offset", paid_at: nowIso };
+      const prevUpdate = computeUpdatedPaymentState(
+        matchPrev,
+        [...matchPrev.paid_player_ids, newExpense.paid_by_player_id],
+        "Offset",
+        nowIso
+      );
+      matchedExistingUpdates.push({
+        expense: matchPrev,
+        paidIds: prevUpdate.paidIds,
+        paidDetails: prevUpdate.paidDetails,
+      });
+    }
+  }
+
+  return {
+    updatedNewExpense: {
+      ...newExpense,
+      paid_player_ids: Array.from(newPaidSet),
+      paid_details: newDetails,
+    },
+    matchedExistingUpdates,
+  };
+}
+
+export interface MemberCalculationRow {
+  player: Player;
+  paidOut: number;
+  totalShare: number;
+  netBalance: number; // > 0 owes, < 0 gets back
+}
+
+export interface OffsetEventRow {
+  expenseId: string;
+  payerName: string;
+  otherName: string;
+  amount: number;
+  date: string;
+  title: string;
+}
+
+export interface PendingCalculationRow {
+  expenseId: string;
+  debtorName: string;
+  creditorName: string;
+  amount: number;
+  formula: string;
+  title: string;
+  date: string;
+}
+
+/**
+ * Builds full calculation breakdown shown below the Split cards.
+ */
+export function computeExpenseCalculationSummary(
+  players: Player[],
+  expenses: Expense[],
+  settlements: Settlement[]
+): {
+  totalSpent: number;
+  memberSummaries: MemberCalculationRow[];
+  offsetEvents: OffsetEventRow[];
+  pendingLines: PendingCalculationRow[];
+} {
+  const playerMap = new Map(players.map((p) => [p.id, p]));
+  const totalSpent = round2(expenses.reduce((s, e) => s + e.amount, 0));
+
+  const paidOutMap = new Map<string, number>();
+  const shareMap = new Map<string, number>();
+  const offsetEvents: OffsetEventRow[] = [];
+  const pendingLines: PendingCalculationRow[] = [];
+
+  for (const exp of expenses) {
+    paidOutMap.set(
+      exp.paid_by_player_id,
+      (paidOutMap.get(exp.paid_by_player_id) ?? 0) + exp.amount
+    );
+    const count = exp.split_player_ids.length;
+    if (count === 0) continue;
+    const share = round2(exp.amount / count);
+    const payerName = playerMap.get(exp.paid_by_player_id)?.name ?? "?";
+
+    for (const pid of exp.split_player_ids) {
+      shareMap.set(pid, (shareMap.get(pid) ?? 0) + share);
+      if (pid === exp.paid_by_player_id) continue;
+
+      const otherName = playerMap.get(pid)?.name ?? "?";
+      const detail = exp.paid_details?.[pid];
+      if (exp.paid_player_ids.includes(pid)) {
+        if (detail?.method === "Offset") {
+          offsetEvents.push({
+            expenseId: exp.id,
+            payerName,
+            otherName,
+            amount: share,
+            date: detail.paid_at.slice(0, 10) || exp.expense_date,
+            title: exp.title,
+          });
+        }
+      } else {
+        pendingLines.push({
+          expenseId: exp.id,
+          debtorName: otherName,
+          creditorName: payerName,
+          amount: share,
+          formula: `₹${exp.amount} ÷ ${count}`,
+          title: exp.title,
+          date: exp.expense_date,
+        });
+      }
+    }
+  }
+
+  const memberSummaries: MemberCalculationRow[] = players
+    .map((p) => {
+      const peerMap = computePeerBalances(p.id, expenses, settlements);
+      const net = round2(
+        Array.from(peerMap.values()).reduce((sum, v) => sum + v, 0)
+      );
+      return {
+        player: p,
+        paidOut: round2(paidOutMap.get(p.id) ?? 0),
+        totalShare: round2(shareMap.get(p.id) ?? 0),
+        netBalance: Math.abs(net) < 0.01 ? 0 : net,
+      };
+    })
+    .filter((r) => r.paidOut > 0 || r.totalShare > 0 || Math.abs(r.netBalance) > 0);
+
+  return { totalSpent, memberSummaries, offsetEvents, pendingLines };
+}
+
 export { round2 };
