@@ -13,6 +13,7 @@ import {
   queryAll,
   queryOne,
 } from "./db";
+import { reconcileEqualMutualOffsets } from "./balances";
 import { buildLeaderboardAndDuos } from "./points";
 import type { DashboardState, Group } from "./types";
 
@@ -140,7 +141,24 @@ export async function getDashboardState(params: {
     };
   });
 
-  const expenses = expenseRows.map(mapExpense);
+  const rawExpenses = expenseRows.map(mapExpense);
+  const { expenses, updated: autoWaivedExpenses } = reconcileEqualMutualOffsets(
+    rawExpenses,
+    new Date().toISOString()
+  );
+  if (autoWaivedExpenses.length > 0) {
+    for (const exp of autoWaivedExpenses) {
+      await db.execute({
+        sql: "UPDATE expenses SET paid_player_ids = ?, paid_details = ? WHERE id = ? AND group_id = ?",
+        args: [
+          JSON.stringify(exp.paid_player_ids),
+          JSON.stringify(exp.paid_details),
+          exp.id,
+          group.id,
+        ],
+      });
+    }
+  }
   const settlements = settlementRows.map(mapSettlement);
 
   return {

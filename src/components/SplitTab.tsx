@@ -500,7 +500,8 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
                         </div>
                         {!isPayer && isPaid && detail && (
                           <div className="text-[10px] text-emerald-300/80">
-                            {detail.method} · {formatShortDate(detail.paid_at)}
+                            {detail.method === "Offset" ? "Waived off (equal tie)" : detail.method} ·{" "}
+                            {formatShortDate(detail.paid_at)}
                           </div>
                         )}
                         {!isPaid && (
@@ -690,7 +691,7 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
                                         : "text-emerald-300 font-bold"
                                     }
                                   >
-                                    [{ent.settledHow}]
+                                    [{ent.settledHow === "Offset" ? "Waived off" : ent.settledHow}]
                                   </span>
                                 </span>
                               ))}

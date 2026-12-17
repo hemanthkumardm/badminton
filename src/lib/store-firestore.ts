@@ -1,6 +1,10 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
-import { computeAutoTieUpdates, computeUpdatedPaymentState } from "./balances";
+import {
+  computeAutoTieUpdates,
+  computeUpdatedPaymentState,
+  reconcileEqualMutualOffsets,
+} from "./balances";
 import { DEFAULT_VENUE_OPTIONS, generateSixCharCode, getTodayDate, hashPin, mapGroup, newId, normalizeExpense, STATIC_GROUP_ID, STATIC_GROUP_NAME, STATIC_INVITE_CODE } from "./db";
 import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
@@ -502,9 +506,24 @@ export const firestoreStore: BadmintonStore = {
       };
     });
 
-    const expenses = expensesSnap.docs
+    const rawExpenses = expensesSnap.docs
       .map((d) => normalizeExpense(d.data() as Expense & Record<string, unknown>))
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+    const { expenses, updated: autoWaivedExpenses } = reconcileEqualMutualOffsets(
+      rawExpenses,
+      new Date().toISOString()
+    );
+    if (autoWaivedExpenses.length > 0) {
+      await Promise.all(
+        autoWaivedExpenses.map((exp) =>
+          groupRef.collection("expenses").doc(exp.id).update({
+            paid_player_ids: exp.paid_player_ids,
+            paid_details: exp.paid_details,
+          })
+        )
+      );
+    }
 
     const settlements = settlementsSnap.docs
       .map((d) => d.data() as Settlement)

@@ -132,9 +132,85 @@ export function countUnmarkedMutualSplits(
 }
 
 /**
- * Automatically matches equal opposing unpaid shares on a newly created expense
- * (e.g., A paid ₹150 split 4 ways = ₹37.50, and B previously paid ₹150 split 4 ways = ₹37.50),
+ * Automatically waives off any equal opposing unpaid shares across all expenses
+ * (e.g., A paid ₹150 split 4 ways = ₹37.50 on date 1, and B paid ₹150 split 4 ways = ₹37.50 on date 2),
  * marking both mutual shares as paid with method "Offset" and paid_at = nowIso.
+ * Returns the updated expense list (preserving original order) plus the subset of expenses modified.
+ */
+export function reconcileEqualMutualOffsets(
+  expenses: Expense[],
+  nowIso: string
+): { expenses: Expense[]; updated: Expense[] } {
+  const cloneMap = new Map<string, Expense>(
+    expenses.map((exp) => [
+      exp.id,
+      {
+        ...exp,
+        paid_player_ids: [...(exp.paid_player_ids || [])],
+        paid_details: { ...(exp.paid_details || {}) },
+      },
+    ])
+  );
+  const changedIds = new Set<string>();
+
+  const chronological = [...cloneMap.values()].sort(
+    (a, b) =>
+      a.expense_date.localeCompare(b.expense_date) ||
+      a.created_at.localeCompare(b.created_at)
+  );
+
+  for (let i = 0; i < chronological.length; i++) {
+    const expA = chronological[i];
+    const countA = expA.split_player_ids.length;
+    if (countA === 0 || expA.amount <= 0) continue;
+    const shareA = round2(expA.amount / countA);
+
+    for (const debtorB of expA.split_player_ids) {
+      if (debtorB === expA.paid_by_player_id) continue;
+      if (expA.paid_player_ids.includes(debtorB)) continue;
+
+      const matchB = chronological.find((expB) => {
+        if (expB.id === expA.id) return false;
+        if (expB.paid_by_player_id !== debtorB) return false;
+        const countB = expB.split_player_ids.length;
+        if (countB === 0 || expB.amount <= 0) return false;
+        if (!expB.split_player_ids.includes(expA.paid_by_player_id)) return false;
+        if (expB.paid_player_ids.includes(expA.paid_by_player_id)) return false;
+        const shareB = round2(expB.amount / countB);
+        return Math.abs(shareA - shareB) < 0.01;
+      });
+
+      if (matchB) {
+        const upA = computeUpdatedPaymentState(
+          expA,
+          [...expA.paid_player_ids, debtorB],
+          "Offset",
+          nowIso
+        );
+        expA.paid_player_ids = upA.paidIds;
+        expA.paid_details = upA.paidDetails;
+        changedIds.add(expA.id);
+
+        const upB = computeUpdatedPaymentState(
+          matchB,
+          [...matchB.paid_player_ids, expA.paid_by_player_id],
+          "Offset",
+          nowIso
+        );
+        matchB.paid_player_ids = upB.paidIds;
+        matchB.paid_details = upB.paidDetails;
+        changedIds.add(matchB.id);
+      }
+    }
+  }
+
+  const nextExpenses = expenses.map((e) => cloneMap.get(e.id) || e);
+  const updated = nextExpenses.filter((e) => changedIds.has(e.id));
+  return { expenses: nextExpenses, updated };
+}
+
+/**
+ * Automatically matches equal opposing unpaid shares when creating a new expense.
  */
 export function computeAutoTieUpdates(
   newExpense: Expense,
@@ -144,62 +220,19 @@ export function computeAutoTieUpdates(
   updatedNewExpense: Expense;
   matchedExistingUpdates: { expense: Expense; paidIds: string[]; paidDetails: Record<string, PaymentRecord> }[];
 } {
-  const newCount = newExpense.split_player_ids.length;
-  if (newCount === 0 || newExpense.amount <= 0) {
-    return { updatedNewExpense: newExpense, matchedExistingUpdates: [] };
-  }
-  const newShare = round2(newExpense.amount / newCount);
-  const newPaidSet = new Set(newExpense.paid_player_ids);
-  const newDetails: Record<string, PaymentRecord> = { ...newExpense.paid_details };
-  const matchedExistingUpdates: {
-    expense: Expense;
-    paidIds: string[];
-    paidDetails: Record<string, PaymentRecord>;
-  }[] = [];
-
-  const sortedExisting = [...existingExpenses].sort((a, b) =>
-    a.created_at.localeCompare(b.created_at)
+  const { expenses, updated } = reconcileEqualMutualOffsets(
+    [...existingExpenses, newExpense],
+    nowIso
   );
-  const usedPrevExpenseIds = new Set<string>();
-
-  for (const otherId of newExpense.split_player_ids) {
-    if (otherId === newExpense.paid_by_player_id || newPaidSet.has(otherId)) continue;
-
-    const matchPrev = sortedExisting.find((prev) => {
-      if (usedPrevExpenseIds.has(prev.id)) return false;
-      if (prev.paid_by_player_id !== otherId) return false;
-      if (!prev.split_player_ids.includes(newExpense.paid_by_player_id)) return false;
-      if (prev.paid_player_ids.includes(newExpense.paid_by_player_id)) return false;
-      const prevShare = round2(prev.amount / Math.max(1, prev.split_player_ids.length));
-      return Math.abs(prevShare - newShare) < 0.01;
-    });
-
-    if (matchPrev) {
-      usedPrevExpenseIds.add(matchPrev.id);
-      newPaidSet.add(otherId);
-      newDetails[otherId] = { method: "Offset", paid_at: nowIso };
-      const prevUpdate = computeUpdatedPaymentState(
-        matchPrev,
-        [...matchPrev.paid_player_ids, newExpense.paid_by_player_id],
-        "Offset",
-        nowIso
-      );
-      matchedExistingUpdates.push({
-        expense: matchPrev,
-        paidIds: prevUpdate.paidIds,
-        paidDetails: prevUpdate.paidDetails,
-      });
-    }
-  }
-
-  return {
-    updatedNewExpense: {
-      ...newExpense,
-      paid_player_ids: Array.from(newPaidSet),
-      paid_details: newDetails,
-    },
-    matchedExistingUpdates,
-  };
+  const updatedNewExpense = expenses.find((e) => e.id === newExpense.id) || newExpense;
+  const matchedExistingUpdates = updated
+    .filter((e) => e.id !== newExpense.id)
+    .map((e) => ({
+      expense: e,
+      paidIds: e.paid_player_ids,
+      paidDetails: e.paid_details,
+    }));
+  return { updatedNewExpense, matchedExistingUpdates };
 }
 
 export interface MemberContributionLine {
