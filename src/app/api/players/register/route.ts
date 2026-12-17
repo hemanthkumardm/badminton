@@ -58,6 +58,19 @@ export async function POST(request: NextRequest) {
       return Response.json({ player }, { status: 201 });
     }
 
+    if (action === "update_upi") {
+      const targetPlayerId = String(body.playerId || cookieStore.get(PLAYER_COOKIE)?.value || "");
+      if (!targetPlayerId) {
+        return Response.json({ error: "Player ID required" }, { status: 400 });
+      }
+      const player = await store.updatePlayerUpi({
+        groupId: group.id,
+        playerId: targetPlayerId,
+        upiId: String(body.upiId || ""),
+      });
+      return Response.json({ player });
+    }
+
     return Response.json({ error: "Unsupported action" }, { status: 400 });
   } catch (err) {
     return handleStoreError(err);

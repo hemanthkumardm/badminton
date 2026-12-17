@@ -12,6 +12,7 @@ export async function POST(request: NextRequest) {
       fromPlayerId: String(body.fromPlayerId || ""),
       toPlayerId: String(body.toPlayerId || ""),
       amount: Number(body.amount || 0),
+      method: body.method === "Cash" ? "Cash" : "UPI",
     });
 
     return Response.json({ settlement }, { status: 201 });

@@ -1,5 +1,6 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import { computeUpdatedPaymentState } from "./balances";
 import { DEFAULT_VENUE_OPTIONS, generateSixCharCode, getTodayDate, hashPin, mapGroup, newId, normalizeExpense, STATIC_GROUP_ID, STATIC_GROUP_NAME, STATIC_INVITE_CODE } from "./db";
 import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
@@ -90,6 +91,7 @@ function docToPlayer(data: Record<string, unknown>): Player {
     player_code: String(data.player_code || ""),
     name: String(data.name),
     avatar: String(data.avatar || "🏸"),
+    upi_id: String(data.upi_id || ""),
     skill_tier: Number(data.skill_tier ?? 2),
     singles_rating: Number(data.singles_rating ?? 0),
     doubles_rating: Number(data.doubles_rating ?? 0),
@@ -1387,6 +1389,7 @@ export const firestoreStore: BadmintonStore = {
       paid_by_player_id: paidByPlayerId,
       split_player_ids: splitPlayerIds,
       paid_player_ids: [paidByPlayerId],
+      paid_details: {},
       created_at: now,
     };
     await db
@@ -1398,7 +1401,7 @@ export const firestoreStore: BadmintonStore = {
     return expense;
   },
 
-  async updateExpensePayments({ groupId, expenseId, paidPlayerIds }) {
+  async updateExpensePayments({ groupId, expenseId, paidPlayerIds, method }) {
     const db = await getDb();
     const ref = db
       .collection("groups")
@@ -1408,15 +1411,13 @@ export const firestoreStore: BadmintonStore = {
     const snap = await ref.get();
     if (!snap.exists) throw new StoreException(404, "Split not found");
     const current = normalizeExpense(snap.data() as Expense & Record<string, unknown>);
-    const allowed = new Set(current.split_player_ids);
-    const next = Array.from(
-      new Set([
-        current.paid_by_player_id,
-        ...paidPlayerIds.filter((id) => allowed.has(id)),
-      ])
+    const { paidIds, paidDetails } = computeUpdatedPaymentState(
+      current,
+      paidPlayerIds,
+      method === "Cash" ? "Cash" : "UPI"
     );
-    await ref.update({ paid_player_ids: next });
-    return { ...current, paid_player_ids: next };
+    await ref.update({ paid_player_ids: paidIds, paid_details: paidDetails });
+    return { ...current, paid_player_ids: paidIds, paid_details: paidDetails };
   },
 
   async deleteExpense(groupId, expenseId) {
@@ -1429,7 +1430,7 @@ export const firestoreStore: BadmintonStore = {
       .delete();
   },
 
-  async createSettlement({ groupId, fromPlayerId, toPlayerId, amount }) {
+  async createSettlement({ groupId, fromPlayerId, toPlayerId, amount, method }) {
     if (!fromPlayerId || !toPlayerId || fromPlayerId === toPlayerId) {
       throw new StoreException(400, "Pick two different players.");
     }
@@ -1437,31 +1438,77 @@ export const firestoreStore: BadmintonStore = {
       throw new StoreException(400, "Amount must be positive.");
     }
     const db = await getDb();
-    const playersRef = db.collection("groups").doc(groupId).collection("players");
-    const [fromSnap, toSnap] = await Promise.all([
+    const groupRef = db.collection("groups").doc(groupId);
+    const playersRef = groupRef.collection("players");
+    const [fromSnap, toSnap, expensesSnap] = await Promise.all([
       playersRef.doc(fromPlayerId).get(),
       playersRef.doc(toPlayerId).get(),
+      groupRef.collection("expenses").get(),
     ]);
     if (!fromSnap.exists || !toSnap.exists) {
       throw new StoreException(404, "Player not found.");
     }
-    const id = newId("set");
+
+    const chosenMethod = method === "Cash" ? "Cash" : "UPI";
     const settledAt = new Date().toISOString();
+    let coveredAnyExpense = false;
+    const updates: Promise<unknown>[] = [];
+
+    for (const expDoc of expensesSnap.docs) {
+      const exp = normalizeExpense(expDoc.data() as Expense & Record<string, unknown>);
+      const fromOwesTo =
+        exp.paid_by_player_id === toPlayerId &&
+        exp.split_player_ids.includes(fromPlayerId) &&
+        !exp.paid_player_ids.includes(fromPlayerId);
+      const toOwesFrom =
+        exp.paid_by_player_id === fromPlayerId &&
+        exp.split_player_ids.includes(toPlayerId) &&
+        !exp.paid_player_ids.includes(toPlayerId);
+
+      if (fromOwesTo || toOwesFrom) {
+        coveredAnyExpense = true;
+        const addIds = [...exp.paid_player_ids];
+        if (fromOwesTo) addIds.push(fromPlayerId);
+        if (toOwesFrom) addIds.push(toPlayerId);
+        const { paidIds, paidDetails } = computeUpdatedPaymentState(
+          exp,
+          addIds,
+          chosenMethod,
+          settledAt
+        );
+        updates.push(
+          expDoc.ref.update({
+            paid_player_ids: paidIds,
+            paid_details: paidDetails,
+          })
+        );
+      }
+    }
+
+    const id = newId("set");
     const settlement: Settlement = {
       id,
       group_id: groupId,
       from_player_id: fromPlayerId,
       to_player_id: toPlayerId,
       amount: Math.round(amount * 100) / 100,
+      method: chosenMethod,
+      covers_expenses: coveredAnyExpense,
       settled_at: settledAt,
     };
-    await db
-      .collection("groups")
-      .doc(groupId)
-      .collection("settlements")
-      .doc(id)
-      .set(settlement);
+    updates.push(groupRef.collection("settlements").doc(id).set(settlement));
+    await Promise.all(updates);
     return settlement;
+  },
+
+  async updatePlayerUpi({ groupId, playerId, upiId }) {
+    const db = await getDb();
+    const ref = db.collection("groups").doc(groupId).collection("players").doc(playerId);
+    const snap = await ref.get();
+    if (!snap.exists) throw new StoreException(404, "Player not found.");
+    const clean = upiId.trim().slice(0, 64);
+    await ref.update({ upi_id: clean });
+    return docToPlayer((await ref.get()).data()!);
   },
 
   async addFriend({ ownerGroupId, ownerPlayerId, friendCode }) {

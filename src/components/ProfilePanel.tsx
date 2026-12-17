@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { IndianRupee, UserCog, X } from "lucide-react";
+import { IndianRupee, Save, UserCog, X } from "lucide-react";
 import { computePeerBalances } from "@/lib/balances";
-import type { DashboardState } from "@/lib/types";
+import type { DashboardState, PaymentMethod } from "@/lib/types";
 
 interface Props {
   state: DashboardState;
@@ -16,6 +16,9 @@ interface Props {
 export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: Props) {
   const { players, currentPlayer, leaderboard, expenses, settlements } = state;
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [upiInput, setUpiInput] = useState(currentPlayer?.upi_id || "");
+  const [savingUpi, setSavingUpi] = useState(false);
+  const [method, setMethod] = useState<PaymentMethod>("UPI");
 
   const playerMap = useMemo(() => new Map(players.map((p) => [p.id, p])), [players]);
   const balances = useMemo(
@@ -54,6 +57,7 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
           fromPlayerId,
           toPlayerId,
           amount: Math.round(Math.abs(balance) * 100) / 100,
+          method,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -62,9 +66,34 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
         return;
       }
       await onRefresh();
-      notify("Marked as paid.");
+      notify(`Marked paid (${method}).`);
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function saveUpi(e: React.FormEvent) {
+    e.preventDefault();
+    if (!currentPlayer) return;
+    setSavingUpi(true);
+    try {
+      const res = await fetch("/api/players/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_upi",
+          playerId: currentPlayer.id,
+          upiId: upiInput,
+        }),
+      });
+      if (!res.ok) {
+        notify("Could not save UPI ID.");
+        return;
+      }
+      await onRefresh();
+      notify("UPI ID saved!");
+    } finally {
+      setSavingUpi(false);
     }
   }
 
@@ -149,6 +178,43 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
                       <span className="text-emerald-300">Get ₹{toGet.toFixed(2)}</span>
                     )}
                     {toPay === 0 && toGet === 0 && "All settled"}
+                  </div>
+                </div>
+
+                <form onSubmit={saveUpi} className="flex gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={64}
+                    value={upiInput}
+                    onChange={(e) => setUpiInput(e.target.value)}
+                    placeholder="Your UPI ID (e.g. name@okaxis)"
+                    className="flex-1 rounded-xl bg-slate-900 border border-slate-800 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingUpi}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-emerald-300"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {savingUpi ? "…" : "Save"}
+                  </button>
+                </form>
+
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>Payment method</span>
+                  <div className="inline-flex rounded-lg bg-slate-900 p-0.5 border border-slate-800 font-bold">
+                    {(["UPI", "Cash"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setMethod(m)}
+                        className={`px-2 py-0.5 rounded-md ${
+                          method === m ? "bg-emerald-500 text-slate-950" : "text-slate-400"
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
                   </div>
                 </div>
 

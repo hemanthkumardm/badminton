@@ -4,6 +4,7 @@ import type {
   FriendSummary,
   Group,
   Match,
+  PaymentMethod,
   Player,
   PlayerNotification,
   PollStatus,
@@ -185,6 +186,7 @@ export interface BadmintonStore {
     groupId: string;
     expenseId: string;
     paidPlayerIds: string[];
+    method?: PaymentMethod;
   }): Promise<Expense>;
 
   deleteExpense(groupId: string, expenseId: string): Promise<void>;
@@ -194,7 +196,14 @@ export interface BadmintonStore {
     fromPlayerId: string;
     toPlayerId: string;
     amount: number;
+    method?: PaymentMethod;
   }): Promise<Settlement>;
+
+  updatePlayerUpi(input: {
+    groupId: string;
+    playerId: string;
+    upiId: string;
+  }): Promise<Player>;
 
   addFriend(input: {
     ownerGroupId?: string | null;

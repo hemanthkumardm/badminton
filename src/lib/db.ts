@@ -7,6 +7,7 @@ import type {
   Group,
   LedgerEntry,
   Match,
+  PaymentRecord,
   Player,
   PlayerNotification,
   Poll,
@@ -148,6 +149,7 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
       player_code TEXT NOT NULL DEFAULT '',
       name TEXT NOT NULL,
       avatar TEXT NOT NULL DEFAULT '🏸',
+      upi_id TEXT NOT NULL DEFAULT '',
       skill_tier INTEGER NOT NULL DEFAULT 2,
       singles_rating REAL NOT NULL DEFAULT 0.0,
       doubles_rating REAL NOT NULL DEFAULT 0.0,
@@ -229,6 +231,7 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
       paid_by_player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
       split_player_ids TEXT NOT NULL,
       paid_player_ids TEXT NOT NULL DEFAULT '[]',
+      paid_details TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL
     );
 
@@ -238,6 +241,8 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
       from_player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
       to_player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
       amount REAL NOT NULL,
+      method TEXT NOT NULL DEFAULT 'UPI',
+      covers_expenses INTEGER NOT NULL DEFAULT 0,
       settled_at TEXT NOT NULL
     );
 
@@ -287,7 +292,11 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
     "ALTER TABLE polls ADD COLUMN venue TEXT NOT NULL DEFAULT 'Vision Arena'",
     "ALTER TABLE polls ADD COLUMN court_number INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE players ADD COLUMN player_code TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE players ADD COLUMN upi_id TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE expenses ADD COLUMN paid_player_ids TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE expenses ADD COLUMN paid_details TEXT NOT NULL DEFAULT '{}'",
+    "ALTER TABLE settlements ADD COLUMN method TEXT NOT NULL DEFAULT 'UPI'",
+    "ALTER TABLE settlements ADD COLUMN covers_expenses INTEGER NOT NULL DEFAULT 0",
   ];
   for (const sql of migrations) {
     try {
@@ -329,6 +338,7 @@ export function mapPlayer(row: Record<string, unknown>): Player {
     player_code: String(row.player_code || ""),
     name: String(row.name),
     avatar: String(row.avatar),
+    upi_id: String(row.upi_id || ""),
     skill_tier: Number(row.skill_tier),
     singles_rating: Number(row.singles_rating ?? 0),
     doubles_rating: Number(row.doubles_rating ?? 0),
@@ -441,6 +451,15 @@ export function mapExpense(row: Record<string, unknown>): Expense {
   } else if (!paidIds.includes(paidBy)) {
     paidIds = [paidBy, ...paidIds];
   }
+  let paidDetails: Record<string, PaymentRecord> = {};
+  try {
+    const parsed = JSON.parse(String(row.paid_details || "{}"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      paidDetails = parsed as Record<string, PaymentRecord>;
+    }
+  } catch {
+    paidDetails = {};
+  }
   return {
     id: String(row.id),
     group_id: String(row.group_id),
@@ -450,6 +469,7 @@ export function mapExpense(row: Record<string, unknown>): Expense {
     paid_by_player_id: paidBy,
     split_player_ids: splitIds,
     paid_player_ids: paidIds,
+    paid_details: paidDetails,
     created_at: String(row.created_at),
   };
 }
@@ -461,6 +481,8 @@ export function mapSettlement(row: Record<string, unknown>): Settlement {
     from_player_id: String(row.from_player_id),
     to_player_id: String(row.to_player_id),
     amount: Number(row.amount),
+    method: row.method === "Cash" ? "Cash" : "UPI",
+    covers_expenses: Boolean(row.covers_expenses),
     settled_at: String(row.settled_at),
   };
 }
@@ -476,6 +498,10 @@ export function normalizeExpense(raw: Partial<Expense> & Record<string, unknown>
   const paidIds = paidIdsRaw.length === 0 ? [paidBy] : paidIdsRaw.includes(paidBy)
     ? paidIdsRaw
     : [paidBy, ...paidIdsRaw];
+  const rawDetails =
+    raw.paid_details && typeof raw.paid_details === "object" && !Array.isArray(raw.paid_details)
+      ? (raw.paid_details as Record<string, PaymentRecord>)
+      : {};
   return {
     id: String(raw.id),
     group_id: String(raw.group_id),
@@ -485,6 +511,7 @@ export function normalizeExpense(raw: Partial<Expense> & Record<string, unknown>
     paid_by_player_id: paidBy,
     split_player_ids: splitIds,
     paid_player_ids: paidIds,
+    paid_details: rawDetails,
     created_at: String(raw.created_at),
   };
 }

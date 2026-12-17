@@ -34,6 +34,7 @@ export interface Player {
   player_code: string;
   name: string;
   avatar: string;
+  upi_id: string;
   skill_tier: number;
   singles_rating: number;
   doubles_rating: number;
@@ -113,6 +114,13 @@ export interface LedgerEntry {
   created_at: string;
 }
 
+export type PaymentMethod = "UPI" | "Cash";
+
+export interface PaymentRecord {
+  method: PaymentMethod;
+  paid_at: string;
+}
+
 export interface Expense {
   id: string;
   group_id: string;
@@ -122,6 +130,7 @@ export interface Expense {
   paid_by_player_id: string;
   split_player_ids: string[];
   paid_player_ids: string[];
+  paid_details: Record<string, PaymentRecord>;
   created_at: string;
 }
 
@@ -131,6 +140,8 @@ export interface Settlement {
   from_player_id: string;
   to_player_id: string;
   amount: number;
+  method?: PaymentMethod;
+  covers_expenses?: boolean;
   settled_at: string;
 }
 

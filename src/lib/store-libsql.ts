@@ -21,6 +21,7 @@ import {
 } from "./db";
 import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
+import { computeUpdatedPaymentState } from "./balances";
 import { generateNextMatches } from "./rotation";
 import { checkMatchWinner, computeMatchRewards } from "./rules";
 import { getDashboardState as getLibsqlDashboardState, resolveGroup as resolveLibsqlGroup } from "./state";
@@ -64,6 +65,7 @@ function mapStandaloneRow(row: Record<string, unknown>): Player {
     player_code: String(row.player_code || ""),
     name: String(row.name),
     avatar: String(row.avatar || "🏸"),
+    upi_id: String(row.upi_id || ""),
     skill_tier: Number(row.skill_tier ?? 2),
     singles_rating: Number(row.singles_rating ?? 0),
     doubles_rating: Number(row.doubles_rating ?? 0),
@@ -1095,8 +1097,8 @@ export const libsqlStore: BadmintonStore = {
 
     await db.execute({
       sql: `INSERT INTO expenses (
-        id, group_id, expense_date, title, amount, paid_by_player_id, split_player_ids, paid_player_ids, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, group_id, expense_date, title, amount, paid_by_player_id, split_player_ids, paid_player_ids, paid_details, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)`,
       args: [
         id,
         groupId,
@@ -1113,7 +1115,7 @@ export const libsqlStore: BadmintonStore = {
     return mapExpense(row!);
   },
 
-  async updateExpensePayments({ groupId, expenseId, paidPlayerIds }) {
+  async updateExpensePayments({ groupId, expenseId, paidPlayerIds, method }) {
     const db = await getDb();
     const row = await queryOne(
       db,
@@ -1122,18 +1124,16 @@ export const libsqlStore: BadmintonStore = {
     );
     if (!row) throw new StoreException(404, "Split not found");
     const current = mapExpense(row);
-    const allowed = new Set(current.split_player_ids);
-    const next = Array.from(
-      new Set([
-        current.paid_by_player_id,
-        ...paidPlayerIds.filter((id) => allowed.has(id)),
-      ])
+    const { paidIds, paidDetails } = computeUpdatedPaymentState(
+      current,
+      paidPlayerIds,
+      method === "Cash" ? "Cash" : "UPI"
     );
     await db.execute({
-      sql: "UPDATE expenses SET paid_player_ids = ? WHERE id = ? AND group_id = ?",
-      args: [JSON.stringify(next), expenseId, groupId],
+      sql: "UPDATE expenses SET paid_player_ids = ?, paid_details = ? WHERE id = ? AND group_id = ?",
+      args: [JSON.stringify(paidIds), JSON.stringify(paidDetails), expenseId, groupId],
     });
-    return { ...current, paid_player_ids: next };
+    return { ...current, paid_player_ids: paidIds, paid_details: paidDetails };
   },
 
   async deleteExpense(groupId, expenseId) {
@@ -1144,7 +1144,7 @@ export const libsqlStore: BadmintonStore = {
     });
   },
 
-  async createSettlement({ groupId, fromPlayerId, toPlayerId, amount }) {
+  async createSettlement({ groupId, fromPlayerId, toPlayerId, amount, method }) {
     if (!fromPlayerId || !toPlayerId || fromPlayerId === toPlayerId) {
       throw new StoreException(400, "Pick two different players.");
     }
@@ -1152,7 +1152,7 @@ export const libsqlStore: BadmintonStore = {
       throw new StoreException(400, "Amount must be positive.");
     }
     const db = await getDb();
-    const [fromRow, toRow] = await Promise.all([
+    const [fromRow, toRow, expRows] = await Promise.all([
       queryOne(db, "SELECT id FROM players WHERE id = ? AND group_id = ?", [
         fromPlayerId,
         groupId,
@@ -1161,18 +1161,61 @@ export const libsqlStore: BadmintonStore = {
         toPlayerId,
         groupId,
       ]),
+      queryAll(db, "SELECT * FROM expenses WHERE group_id = ?", [groupId]),
     ]);
     if (!fromRow || !toRow) {
       throw new StoreException(404, "Player not found.");
     }
-    const id = newId("set");
+
+    const chosenMethod = method === "Cash" ? "Cash" : "UPI";
     const settledAt = new Date().toISOString();
+    let coveredAnyExpense = false;
+
+    for (const r of expRows) {
+      const exp = mapExpense(r);
+      const fromOwesTo =
+        exp.paid_by_player_id === toPlayerId &&
+        exp.split_player_ids.includes(fromPlayerId) &&
+        !exp.paid_player_ids.includes(fromPlayerId);
+      const toOwesFrom =
+        exp.paid_by_player_id === fromPlayerId &&
+        exp.split_player_ids.includes(toPlayerId) &&
+        !exp.paid_player_ids.includes(toPlayerId);
+
+      if (fromOwesTo || toOwesFrom) {
+        coveredAnyExpense = true;
+        const addIds = [...exp.paid_player_ids];
+        if (fromOwesTo) addIds.push(fromPlayerId);
+        if (toOwesFrom) addIds.push(toPlayerId);
+        const { paidIds, paidDetails } = computeUpdatedPaymentState(
+          exp,
+          addIds,
+          chosenMethod,
+          settledAt
+        );
+        await db.execute({
+          sql: "UPDATE expenses SET paid_player_ids = ?, paid_details = ? WHERE id = ? AND group_id = ?",
+          args: [JSON.stringify(paidIds), JSON.stringify(paidDetails), exp.id, groupId],
+        });
+      }
+    }
+
+    const id = newId("set");
     const cleanAmount = Math.round(amount * 100) / 100;
     await db.execute({
       sql: `INSERT INTO settlements (
-        id, group_id, from_player_id, to_player_id, amount, settled_at
-      ) VALUES (?, ?, ?, ?, ?, ?)`,
-      args: [id, groupId, fromPlayerId, toPlayerId, cleanAmount, settledAt],
+        id, group_id, from_player_id, to_player_id, amount, method, covers_expenses, settled_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        id,
+        groupId,
+        fromPlayerId,
+        toPlayerId,
+        cleanAmount,
+        chosenMethod,
+        coveredAnyExpense ? 1 : 0,
+        settledAt,
+      ],
     });
     return {
       id,
@@ -1180,8 +1223,27 @@ export const libsqlStore: BadmintonStore = {
       from_player_id: fromPlayerId,
       to_player_id: toPlayerId,
       amount: cleanAmount,
+      method: chosenMethod,
+      covers_expenses: coveredAnyExpense,
       settled_at: settledAt,
     };
+  },
+
+  async updatePlayerUpi({ groupId, playerId, upiId }) {
+    const db = await getDb();
+    const row = await queryOne(
+      db,
+      "SELECT * FROM players WHERE id = ? AND group_id = ?",
+      [playerId, groupId]
+    );
+    if (!row) throw new StoreException(404, "Player not found.");
+    const clean = upiId.trim().slice(0, 64);
+    await db.execute({
+      sql: "UPDATE players SET upi_id = ? WHERE id = ? AND group_id = ?",
+      args: [clean, playerId, groupId],
+    });
+    const updated = await queryOne(db, "SELECT * FROM players WHERE id = ?", [playerId]);
+    return mapPlayer(updated!);
   },
 
   async addFriend({ ownerGroupId, ownerPlayerId, friendCode }) {

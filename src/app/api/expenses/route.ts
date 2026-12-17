@@ -44,6 +44,7 @@ export async function PATCH(request: NextRequest) {
     const paidPlayerIds: string[] = Array.isArray(body.paidPlayerIds)
       ? body.paidPlayerIds.map(String)
       : [];
+    const method = body.method === "Cash" ? "Cash" : "UPI";
     if (!expenseId) {
       return Response.json({ error: "Expense ID required" }, { status: 400 });
     }
@@ -51,6 +52,7 @@ export async function PATCH(request: NextRequest) {
       groupId: group.id,
       expenseId,
       paidPlayerIds,
+      method,
     });
     return Response.json({ expense });
   } catch (err) {
