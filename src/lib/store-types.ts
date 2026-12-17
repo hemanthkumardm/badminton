@@ -172,7 +172,8 @@ export interface BadmintonStore {
       | "delete";
     scoreA?: number;
     scoreB?: number;
-  }): Promise<{ deleted?: boolean; match?: Match }>;
+    autoNext?: boolean;
+  }): Promise<{ deleted?: boolean; match?: Match; nextMatch?: Match }>;
 
   createExpense(input: {
     groupId: string;

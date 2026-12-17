@@ -103,7 +103,7 @@ export function BadmintonApp() {
         void fetchState();
       }
     };
-    const interval = setInterval(syncNow, hasLiveMatch ? 2000 : 3500);
+    const interval = setInterval(syncNow, hasLiveMatch ? 1200 : 3500);
     window.addEventListener("focus", syncNow);
     document.addEventListener("visibilitychange", syncNow);
     return () => {

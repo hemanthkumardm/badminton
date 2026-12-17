@@ -1152,7 +1152,7 @@ export const firestoreStore: BadmintonStore = {
     return result.match;
   },
 
-  async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB }) {
+  async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB, autoNext }) {
     const db = await getDb();
     const groupRef = db.collection("groups").doc(groupId);
     const matchRef = groupRef.collection("matches").doc(matchId);
@@ -1181,7 +1181,7 @@ export const firestoreStore: BadmintonStore = {
       return { match: docToMatch((await matchRef.get()).data()!) };
     }
 
-    const updatedMatch = await db.runTransaction(async (tx) => {
+    const { updatedMatch, nextMatch } = await db.runTransaction(async (tx) => {
       const [groupSnap, matchSnap] = await Promise.all([
         tx.get(groupRef),
         tx.get(matchRef),
@@ -1344,7 +1344,40 @@ export const firestoreStore: BadmintonStore = {
         completed_at: nextMatch.completed_at,
       });
 
-      return nextMatch;
+      let createdNextMatch: Match | undefined;
+      if (
+        autoNext &&
+        nextStatus === "completed" &&
+        winner &&
+        (action === "point_a" || action === "point_b" || action === "finish_now")
+      ) {
+        const nextId = newId("m");
+        const nextNow = new Date(Date.now() + 1).toISOString();
+        createdNextMatch = {
+          id: nextId,
+          group_id: group.id,
+          match_date: getTodayDate(),
+          court_number: match.court_number,
+          mode: match.mode,
+          format_label: match.format_label,
+          target_points: match.target_points,
+          win_by_two: match.win_by_two,
+          team_a_ids: match.team_a_ids,
+          team_b_ids: match.team_b_ids,
+          score_a: 0,
+          score_b: 0,
+          score_history: [],
+          rating_changes: [],
+          status: "live",
+          winner: null,
+          started_at: nextNow,
+          completed_at: null,
+          created_at: nextNow,
+        };
+        tx.set(groupRef.collection("matches").doc(nextId), createdNextMatch);
+      }
+
+      return { updatedMatch: nextMatch, nextMatch: createdNextMatch };
     });
 
     if (updatedMatch.status === "completed") {
@@ -1392,7 +1425,7 @@ export const firestoreStore: BadmintonStore = {
       );
     }
 
-    return { match: updatedMatch };
+    return { match: updatedMatch, nextMatch };
   },
 
   async createExpense({ groupId, title, amount, paidByPlayerId, splitPlayerIds, expenseDate }) {

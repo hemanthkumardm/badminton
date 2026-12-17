@@ -874,7 +874,7 @@ export const libsqlStore: BadmintonStore = {
     return result.match;
   },
 
-  async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB }) {
+  async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB, autoNext }) {
     const db = await getDb();
     const group = await resolveLibsqlGroup(groupId, null);
     if (!group) throw new StoreException(404, "Club / group not found");
@@ -975,6 +975,7 @@ export const libsqlStore: BadmintonStore = {
 
     const tx = await db.transaction("write");
     let updatedMatch: Match;
+    let createdNextMatch: Match | undefined;
     try {
       await tx.execute({
         sql: `UPDATE matches SET
@@ -1078,6 +1079,40 @@ export const libsqlStore: BadmintonStore = {
         }
       }
 
+      if (
+        autoNext &&
+        updatedMatch.status === "completed" &&
+        updatedMatch.winner &&
+        (action === "point_a" || action === "point_b" || action === "finish_now")
+      ) {
+        const nextId = newId("m");
+        const nextNow = new Date(Date.now() + 1).toISOString();
+        const nextDate = getTodayDate();
+        await tx.execute({
+          sql: `INSERT INTO matches (
+            id, group_id, match_date, court_number, mode, format_label, target_points,
+            win_by_two, team_a_ids, team_b_ids, score_a, score_b, score_history,
+            rating_changes, status, winner, started_at, completed_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '[]', '[]', 'live', NULL, ?, NULL, ?)`,
+          args: [
+            nextId,
+            group.id,
+            nextDate,
+            match.court_number,
+            match.mode,
+            match.format_label,
+            match.target_points,
+            match.win_by_two ? 1 : 0,
+            JSON.stringify(match.team_a_ids),
+            JSON.stringify(match.team_b_ids),
+            nextNow,
+            nextNow,
+          ],
+        });
+        const nextRow = await queryOne(tx, "SELECT * FROM matches WHERE id = ?", [nextId]);
+        if (nextRow) createdNextMatch = mapMatch(nextRow);
+      }
+
       await tx.commit();
     } catch (err) {
       await tx.rollback();
@@ -1086,7 +1121,7 @@ export const libsqlStore: BadmintonStore = {
       tx.close();
     }
 
-    return { match: updatedMatch };
+    return { match: updatedMatch, nextMatch: createdNextMatch };
   },
 
   async createExpense({ groupId, title, amount, paidByPlayerId, splitPlayerIds, expenseDate }) {

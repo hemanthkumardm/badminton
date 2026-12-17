@@ -26,6 +26,7 @@ export async function POST(
         | "delete",
       scoreA: body.scoreA !== undefined ? Number(body.scoreA) : undefined,
       scoreB: body.scoreB !== undefined ? Number(body.scoreB) : undefined,
+      autoNext: Boolean(body.autoNext),
     });
 
     return Response.json(result);
