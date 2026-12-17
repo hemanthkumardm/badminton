@@ -11,7 +11,12 @@ import type {
   PlayerNotification,
   Poll,
   PollVote,
+  Settlement,
 } from "./types";
+
+export const STATIC_GROUP_NAME = "DBS OJIs";
+export const STATIC_GROUP_ID = "grp_dbsojis";
+export const STATIC_INVITE_CODE = "DBSOJI";
 
 export interface DbExecutor {
   execute(stmt: { sql: string; args?: InValue[] } | string): Promise<ResultSet>;
@@ -227,6 +232,15 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS settlements (
+      id TEXT PRIMARY KEY,
+      group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+      from_player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      to_player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      amount REAL NOT NULL,
+      settled_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS standalone_players (
       id TEXT PRIMARY KEY,
       player_code TEXT NOT NULL DEFAULT '',
@@ -437,6 +451,17 @@ export function mapExpense(row: Record<string, unknown>): Expense {
     split_player_ids: splitIds,
     paid_player_ids: paidIds,
     created_at: String(row.created_at),
+  };
+}
+
+export function mapSettlement(row: Record<string, unknown>): Settlement {
+  return {
+    id: String(row.id),
+    group_id: String(row.group_id),
+    from_player_id: String(row.from_player_id),
+    to_player_id: String(row.to_player_id),
+    amount: Number(row.amount),
+    settled_at: String(row.settled_at),
   };
 }
 

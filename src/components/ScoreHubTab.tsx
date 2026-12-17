@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CalendarDays, Copy, Trash2, Users } from "lucide-react";
+import { CalendarDays, Trash2, Users } from "lucide-react";
 import type { DashboardState } from "@/lib/types";
 
 interface Props {
@@ -12,7 +12,7 @@ interface Props {
 }
 
 export function ScoreHubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
-  const { players, matches, currentPlayer, todayDate, group } = state;
+  const { players, matches, currentPlayer, todayDate } = state;
   const [date, setDate] = useState(todayDate);
 
   const playerMap = useMemo(
@@ -58,17 +58,6 @@ export function ScoreHubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
             <CalendarDays className="w-4 h-4 text-emerald-400" />
             Score Hub
           </h2>
-          <button
-            type="button"
-            onClick={async () => {
-              await navigator.clipboard.writeText(group.invite_code);
-              notify(`Copied ${group.invite_code}`);
-            }}
-            className="px-2.5 py-1 rounded-xl bg-slate-800 text-[11px] font-mono font-bold text-emerald-300 flex items-center gap-1"
-          >
-            <Copy className="w-3 h-3" />
-            {group.invite_code}
-          </button>
         </div>
 
         <label className="block space-y-1.5">
@@ -112,17 +101,19 @@ export function ScoreHubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
                   <span className="text-[10px] uppercase tracking-wide text-slate-500">
                     Doubles
                   </span>
-                  <span className="font-mono font-black text-white text-sm">
-                    {m.score_a}–{m.score_b}
+                  <span
+                    className={`text-[10px] font-bold uppercase tracking-wide ${
+                      redWon ? "text-rose-300" : "text-sky-300"
+                    }`}
+                  >
+                    {redWon ? "Red won" : "Blue won"}
                   </span>
                 </div>
                 <p className={redWon ? "text-rose-200 font-semibold" : "text-slate-400"}>
                   Red {names(m.team_a_ids)}
-                  {redWon ? " · won" : ""}
                 </p>
                 <p className={!redWon ? "text-sky-200 font-semibold" : "text-slate-400"}>
                   Blue {names(m.team_b_ids)}
-                  {!redWon ? " · won" : ""}
                 </p>
               </div>
             );
@@ -161,9 +152,6 @@ export function ScoreHubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
                   <div className="font-semibold text-white truncate">
                     {p.name}
                     {p.id === currentPlayer?.id ? " · you" : ""}
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-400">
-                    {p.doubles_rating.toFixed(2)}
                   </div>
                 </div>
               </div>

@@ -1,6 +1,4 @@
-import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
-import { GROUP_COOKIE } from "@/lib/state";
 import { getStore, handleStoreError } from "@/lib/store";
 
 export async function POST(
@@ -11,13 +9,7 @@ export async function POST(
     const { id } = await params;
     const body = await request.json();
     const store = getStore();
-    const cookieStore = await cookies();
-
-    const groupId = cookieStore.get(GROUP_COOKIE)?.value;
-    const group = await store.resolveGroup(groupId, null);
-    if (!group) {
-      return Response.json({ error: "Club / group not found" }, { status: 404 });
-    }
+    const group = await store.ensureStaticGroup();
 
     const result = await store.scoreMatch({
       groupId: group.id,
@@ -25,8 +17,11 @@ export async function POST(
       action: String(body.action || "") as
         | "point_a"
         | "point_b"
+        | "sub_a"
+        | "sub_b"
         | "undo"
         | "set_final"
+        | "finish_now"
         | "start"
         | "delete",
       scoreA: body.scoreA !== undefined ? Number(body.scoreA) : undefined,

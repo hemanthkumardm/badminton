@@ -8,15 +8,7 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const store = getStore();
     const cookieStore = await cookies();
-
-    const groupIdFromCookie = cookieStore.get(GROUP_COOKIE)?.value;
-    const group = await store.resolveGroup(
-      body.groupId || groupIdFromCookie,
-      body.inviteCode || null
-    );
-    if (!group) {
-      return Response.json({ error: "Club / group not found" }, { status: 404 });
-    }
+    const group = await store.ensureStaticGroup();
 
     const action = String(body.action || "create");
 
@@ -36,18 +28,11 @@ export async function POST(request: NextRequest) {
       const name = String(body.name || "").trim();
       const avatar = String(body.avatar || "🏸").trim();
       const skillTier = Math.max(1, Math.min(3, Number(body.skillTier || 2)));
-      const isGuest = Boolean(body.isGuest);
       const pin = body.pin ? String(body.pin).trim() : "";
 
       if (!name || name.length > 24) {
         return Response.json(
           { error: "Please enter a name (1–24 characters)." },
-          { status: 400 }
-        );
-      }
-      if (!isGuest && !/^\d{4}$/.test(pin)) {
-        return Response.json(
-          { error: "Please create a 4-digit passcode (e.g. 1234)." },
           { status: 400 }
         );
       }
@@ -63,30 +48,14 @@ export async function POST(request: NextRequest) {
         name,
         avatar,
         skillTier,
-        isGuest,
+        isGuest: false,
         pin: pin || undefined,
       });
 
-      if (!isGuest && body.setCookie !== false) {
-        cookieStore.set(GROUP_COOKIE, group.id, { path: "/", maxAge: 60 * 60 * 24 * 365 });
-        cookieStore.set(PLAYER_COOKIE, player.id, { path: "/", maxAge: 60 * 60 * 24 * 365 });
-      }
-
-      return Response.json({ player }, { status: 201 });
-    }
-
-    if (action === "join_existing") {
-      const existingPlayerId = cookieStore.get(PLAYER_COOKIE)?.value;
-      if (!existingPlayerId) {
-        return Response.json({ error: "No signed-in player profile found." }, { status: 401 });
-      }
-      const player = await store.joinGroupWithExistingPlayer({
-        groupId: group.id,
-        existingPlayerId,
-      });
       cookieStore.set(GROUP_COOKIE, group.id, { path: "/", maxAge: 60 * 60 * 24 * 365 });
       cookieStore.set(PLAYER_COOKIE, player.id, { path: "/", maxAge: 60 * 60 * 24 * 365 });
-      return Response.json({ player });
+
+      return Response.json({ player }, { status: 201 });
     }
 
     return Response.json({ error: "Unsupported action" }, { status: 400 });
@@ -104,12 +73,8 @@ export async function DELETE(request: NextRequest) {
 
     const store = getStore();
     const cookieStore = await cookies();
-    const groupId = cookieStore.get(GROUP_COOKIE)?.value;
     const requesterId = cookieStore.get(PLAYER_COOKIE)?.value;
-    const group = await store.resolveGroup(groupId, null);
-    if (!group) {
-      return Response.json({ error: "Group not found" }, { status: 404 });
-    }
+    const group = await store.ensureStaticGroup();
 
     await store.deletePlayer({
       groupId: group.id,

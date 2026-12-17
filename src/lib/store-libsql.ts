@@ -15,6 +15,9 @@ import {
   newId,
   queryAll,
   queryOne,
+  STATIC_GROUP_ID,
+  STATIC_GROUP_NAME,
+  STATIC_INVITE_CODE,
 } from "./db";
 import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
@@ -164,6 +167,50 @@ export const libsqlStore: BadmintonStore = {
 
   resolveGroup(groupId, inviteCode) {
     return resolveLibsqlGroup(groupId, inviteCode);
+  },
+
+  async ensureStaticGroup() {
+    const db = await getDb();
+    let row = await queryOne(db, "SELECT * FROM groups WHERE id = ?", [
+      STATIC_GROUP_ID,
+    ]);
+    if (!row) {
+      const first = await queryOne(
+        db,
+        "SELECT * FROM groups ORDER BY created_at ASC LIMIT 1"
+      );
+      if (first) {
+        await db.execute({
+          sql: "UPDATE groups SET name = ? WHERE id = ?",
+          args: [STATIC_GROUP_NAME, String(first.id)],
+        });
+        row = await queryOne(db, "SELECT * FROM groups WHERE id = ?", [
+          String(first.id),
+        ]);
+      } else {
+        const now = new Date().toISOString();
+        const timeOptions = ["06:30", "07:00", "18:00", "18:30", "19:00", "19:30", "21:00"];
+        await db.execute({
+          sql: `INSERT OR IGNORE INTO groups (
+            id, name, invite_code, default_time, time_options, default_venue, venue_options, default_courts,
+            default_target_points, win_points, close_loss_points, close_loss_margin,
+            attendance_points, upset_bonus, rating_k_factor, created_at
+          ) VALUES (?, ?, ?, '18:30', ?, 'Vision Arena', ?, 1, 21, 3, 1, 3, 1, 1, 0.30, ?)`,
+          args: [
+            STATIC_GROUP_ID,
+            STATIC_GROUP_NAME,
+            STATIC_INVITE_CODE,
+            JSON.stringify(timeOptions),
+            JSON.stringify(DEFAULT_VENUE_OPTIONS),
+            now,
+          ],
+        });
+        row = await queryOne(db, "SELECT * FROM groups WHERE id = ?", [
+          STATIC_GROUP_ID,
+        ]);
+      }
+    }
+    return mapGroup(row!);
   },
 
   async getDashboardState(params) {
@@ -378,10 +425,11 @@ export const libsqlStore: BadmintonStore = {
 
   async createPlayer({ groupId, name, avatar, skillTier, isGuest, pin }) {
     const db = await getDb();
+    const cleanName = name.trim();
     const dup = await queryOne(
       db,
-      "SELECT id FROM players WHERE group_id = ? AND LOWER(name) = LOWER(?)",
-      [groupId, name]
+      "SELECT id FROM players WHERE group_id = ? AND LOWER(TRIM(name)) = LOWER(?)",
+      [groupId, cleanName]
     );
     if (dup) {
       throw new StoreException(
@@ -402,7 +450,7 @@ export const libsqlStore: BadmintonStore = {
         id,
         groupId,
         playerCode,
-        name,
+        cleanName,
         avatar,
         skillTier,
         pinHash,
@@ -416,7 +464,7 @@ export const libsqlStore: BadmintonStore = {
         sql: `INSERT OR REPLACE INTO standalone_players (
           id, player_code, name, avatar, skill_tier, singles_rating, doubles_rating, pin_hash, home_group_id, created_at
         ) VALUES (?, ?, ?, ?, ?, 0.0, 0.0, ?, ?, ?)`,
-        args: [id, playerCode, name, avatar, skillTier, pinHash, groupId, now],
+        args: [id, playerCode, cleanName, avatar, skillTier, pinHash, groupId, now],
       });
     }
     const created = await queryOne(db, "SELECT * FROM players WHERE id = ?", [
@@ -434,15 +482,23 @@ export const libsqlStore: BadmintonStore = {
     );
     if (!target) throw new StoreException(404, "Player not found");
 
-    const requester = requesterId
-      ? await queryOne(
-          db,
-          "SELECT id, is_admin FROM players WHERE id = ? AND group_id = ?",
-          [requesterId, groupId]
-        )
-      : undefined;
+    const [requester, adminRow] = await Promise.all([
+      requesterId
+        ? queryOne(
+            db,
+            "SELECT id, is_admin FROM players WHERE id = ? AND group_id = ?",
+            [requesterId, groupId]
+          )
+        : Promise.resolve(undefined),
+      queryOne(
+        db,
+        "SELECT 1 FROM players WHERE group_id = ? AND is_admin = 1 LIMIT 1",
+        [groupId]
+      ),
+    ]);
 
     if (
+      Boolean(adminRow) &&
       !Number(target.is_guest) &&
       requesterId !== playerId &&
       !Number(requester?.is_admin ?? 0)
@@ -863,23 +919,40 @@ export const libsqlStore: BadmintonStore = {
     } else if (action === "point_b") {
       scoreB += 1;
       history.push("B");
+    } else if (action === "sub_a") {
+      if (scoreA > 0) scoreA -= 1;
+      const idx = history.lastIndexOf("A");
+      if (idx >= 0) history.splice(idx, 1);
+    } else if (action === "sub_b") {
+      if (scoreB > 0) scoreB -= 1;
+      const idx = history.lastIndexOf("B");
+      if (idx >= 0) history.splice(idx, 1);
     } else if (action === "undo") {
       const last = history.pop();
       if (last === "A" && scoreA > 0) scoreA -= 1;
       if (last === "B" && scoreB > 0) scoreB -= 1;
-    } else if (action === "set_final") {
+    } else if (action === "set_final" || action === "finish_now") {
       scoreA = Math.max(0, Number(setA ?? scoreA));
       scoreB = Math.max(0, Number(setB ?? scoreB));
     } else {
       throw new StoreException(400, "Unknown score action");
     }
 
-    const winner = checkMatchWinner(
-      scoreA,
-      scoreB,
-      match.target_points,
-      match.win_by_two
-    );
+    if (action === "finish_now" && scoreA === scoreB) {
+      throw new StoreException(400, "Enter a winner — scores cannot be tied.");
+    }
+
+    const winner: "A" | "B" | null =
+      action === "finish_now"
+        ? scoreA > scoreB
+          ? "A"
+          : "B"
+        : checkMatchWinner(
+            scoreA,
+            scoreB,
+            match.target_points,
+            match.win_by_two
+          );
     if (action === "set_final" && !winner) {
       throw new StoreException(
         400,
@@ -890,16 +963,21 @@ export const libsqlStore: BadmintonStore = {
     const now = new Date().toISOString();
     const nextStatus = winner ? "completed" : "live";
     const completedAt = winner ? now : null;
+    const effectiveTarget =
+      action === "finish_now"
+        ? Math.max(scoreA, scoreB, 1)
+        : match.target_points;
 
     const tx = await db.transaction("write");
     let updatedMatch: Match;
     try {
       await tx.execute({
         sql: `UPDATE matches SET
-          score_a = ?, score_b = ?, score_history = ?, status = ?,
+          target_points = ?, score_a = ?, score_b = ?, score_history = ?, status = ?,
           winner = ?, started_at = COALESCE(started_at, ?), completed_at = ?
          WHERE id = ?`,
         args: [
+          effectiveTarget,
           scoreA,
           scoreB,
           JSON.stringify(history),
@@ -1061,6 +1139,46 @@ export const libsqlStore: BadmintonStore = {
       sql: "DELETE FROM expenses WHERE id = ? AND group_id = ?",
       args: [expenseId, groupId],
     });
+  },
+
+  async createSettlement({ groupId, fromPlayerId, toPlayerId, amount }) {
+    if (!fromPlayerId || !toPlayerId || fromPlayerId === toPlayerId) {
+      throw new StoreException(400, "Pick two different players.");
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new StoreException(400, "Amount must be positive.");
+    }
+    const db = await getDb();
+    const [fromRow, toRow] = await Promise.all([
+      queryOne(db, "SELECT id FROM players WHERE id = ? AND group_id = ?", [
+        fromPlayerId,
+        groupId,
+      ]),
+      queryOne(db, "SELECT id FROM players WHERE id = ? AND group_id = ?", [
+        toPlayerId,
+        groupId,
+      ]),
+    ]);
+    if (!fromRow || !toRow) {
+      throw new StoreException(404, "Player not found.");
+    }
+    const id = newId("set");
+    const settledAt = new Date().toISOString();
+    const cleanAmount = Math.round(amount * 100) / 100;
+    await db.execute({
+      sql: `INSERT INTO settlements (
+        id, group_id, from_player_id, to_player_id, amount, settled_at
+      ) VALUES (?, ?, ?, ?, ?, ?)`,
+      args: [id, groupId, fromPlayerId, toPlayerId, cleanAmount, settledAt],
+    });
+    return {
+      id,
+      group_id: groupId,
+      from_player_id: fromPlayerId,
+      to_player_id: toPlayerId,
+      amount: cleanAmount,
+      settled_at: settledAt,
+    };
   },
 
   async addFriend({ ownerGroupId, ownerPlayerId, friendCode }) {

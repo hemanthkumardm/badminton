@@ -1,49 +1,34 @@
 "use client";
 
 import { useState } from "react";
-import { KeyRound, ShieldCheck, UserPlus, Users, X } from "lucide-react";
-import type { Group, Player } from "@/lib/types";
+import { ShieldCheck, UserPlus, Users, X } from "lucide-react";
+import type { Player } from "@/lib/types";
 
 const AVATARS = ["⚡", "🔥", "🦁", "🌟", "🦊", "🐼", "🦋", "🦅", "🐯", "🎯", "🏸", "👑"];
 
 interface Props {
-  group: Group;
   players: Player[];
   currentPlayer: Player | null;
   canClose: boolean;
   onClose: () => void;
   onSuccess: () => Promise<void>;
-  onHosted?: (group: Group) => void;
 }
 
 export function PlayerAuthModal({
-  group,
   players,
   currentPlayer,
   canClose,
   onClose,
   onSuccess,
-  onHosted,
 }: Props) {
   const regularPlayers = players.filter((p) => !p.is_guest);
-  const [tab, setTab] = useState<"claim" | "register" | "group">(
+  const [tab, setTab] = useState<"claim" | "register">(
     regularPlayers.length === 0 ? "register" : "claim"
   );
   const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null);
   const [pin, setPin] = useState("");
   const [newName, setNewName] = useState("");
   const [newAvatar, setNewAvatar] = useState("⚡");
-  const [newPin, setNewPin] = useState("");
-  const [skillTier, setSkillTier] = useState(2);
-
-  // Create or Join group state
-  const [groupMode, setGroupMode] = useState<"join" | "create">("join");
-  const [joinCode, setJoinCode] = useState("");
-  const [groupName, setGroupName] = useState("");
-  const [adminName, setAdminName] = useState("");
-  const [adminAvatar, setAdminAvatar] = useState("👑");
-  const [adminPin, setAdminPin] = useState("");
-
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,16 +41,13 @@ export function PlayerAuthModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "claim",
-          groupId: group.id,
           playerId: player.id,
           pin: pinValue || undefined,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        if (data.needsPin) {
-          setSelectedPlayer(player);
-        }
+        if (data.needsPin) setSelectedPlayer(player);
         setError(data.error || "Could not select player");
         return;
       }
@@ -80,6 +62,11 @@ export function PlayerAuthModal({
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
+    const clean = newName.trim();
+    if (!clean) {
+      setError("Enter your name.");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -88,11 +75,8 @@ export function PlayerAuthModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "create",
-          groupId: group.id,
-          name: newName.trim(),
+          name: clean,
           avatar: newAvatar,
-          skillTier,
-          pin: newPin.trim() || undefined,
         }),
       });
       const data = await res.json();
@@ -109,56 +93,16 @@ export function PlayerAuthModal({
     }
   }
 
-  async function handleGroupAction(e: React.FormEvent) {
-    e.preventDefault();
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/group", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          groupMode === "join"
-            ? { action: "join_code", inviteCode: joinCode }
-            : {
-                action: "create",
-                name: groupName,
-                adminName,
-                adminAvatar,
-                adminPin,
-              }
-        ),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Could not switch group");
-        return;
-      }
-      await onSuccess();
-      if (groupMode === "create") {
-        onHosted?.(data.group);
-        onClose();
-      } else {
-        setTab("claim");
-        setSelectedPlayer(null);
-      }
-    } catch {
-      setError("Network error.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4">
       <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-slate-900 border border-slate-700/80 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-slate-900/90">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-              {group.name} · Code {group.invite_code}
+              DBS OJIs
             </p>
             <h2 className="text-lg font-bold text-white">
-              {currentPlayer ? "Switch or Register Player" : "Welcome! Who's Playing?"}
+              {currentPlayer ? "Switch player" : "Who's playing?"}
             </h2>
           </div>
           {canClose && (
@@ -172,12 +116,12 @@ export function PlayerAuthModal({
           )}
         </div>
 
-        {/* Mode Tabs */}
-        <div className="grid grid-cols-3 gap-1 p-2 bg-slate-950/60 border-b border-slate-800">
+        <div className="grid grid-cols-2 gap-1 p-2 bg-slate-950/60 border-b border-slate-800">
           <button
             onClick={() => {
               setTab("claim");
               setError(null);
+              setSelectedPlayer(null);
             }}
             className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
               tab === "claim"
@@ -202,20 +146,6 @@ export function PlayerAuthModal({
             <UserPlus className="w-3.5 h-3.5" />
             New Player
           </button>
-          <button
-            onClick={() => {
-              setTab("group");
-              setError(null);
-            }}
-            className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
-              tab === "group"
-                ? "bg-emerald-500 text-slate-950"
-                : "text-slate-300 hover:bg-slate-800"
-            }`}
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-Game ID
-          </button>
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4">
@@ -229,8 +159,8 @@ Game ID
             <div className="space-y-3">
               <p className="text-xs text-slate-400">
                 {regularPlayers.length === 0
-                  ? "No players registered yet. Add yourself under New Player with a 4-digit passcode!"
-                  : "Tap your name and enter your 4-digit passcode. New players start at 0.00 rating."}
+                  ? "No players yet. Add your name under New Player."
+                  : "Tap your name to open your profile."}
               </p>
               <div className="grid grid-cols-2 gap-2.5">
                 {regularPlayers.map((p) => (
@@ -256,10 +186,9 @@ Game ID
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold text-sm text-white truncate flex items-center gap-1">
                         {p.name}
-                        {p.has_pin && <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
-                      </div>
-                      <div className="text-[11px] text-slate-400 font-mono">
-                        Doubles {p.doubles_rating.toFixed(2)}
+                        {p.has_pin && (
+                          <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        )}
                       </div>
                     </div>
                   </button>
@@ -269,7 +198,7 @@ Game ID
                 onClick={() => setTab("register")}
                 className="w-full py-2.5 rounded-xl border border-dashed border-slate-700 text-xs font-semibold text-emerald-300 hover:bg-slate-800/60"
               >
-                + Not on the list? Register as a new player
+                + New player
               </button>
             </div>
           )}
@@ -320,7 +249,7 @@ Game ID
                   disabled={loading || pin.length !== 4}
                   className="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 text-sm font-bold disabled:opacity-50"
                 >
-                  {loading ? "Checking..." : "Unlock Profile"}
+                  {loading ? "Checking..." : "Unlock"}
                 </button>
               </div>
             </form>
@@ -330,7 +259,7 @@ Game ID
             <form onSubmit={handleRegister} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Your Name (or Nickname)
+                  Your Name
                 </label>
                 <input
                   type="text"
@@ -338,9 +267,12 @@ Game ID
                   maxLength={24}
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  placeholder="e.g., Uncle Raj, Meera"
+                  placeholder="e.g., Hemanth"
                   className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400"
                 />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Names must be unique in the group.
+                </p>
               </div>
 
               <div>
@@ -365,182 +297,12 @@ Game ID
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Comfort Level (All start at 0.00 rating)
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { tier: 1, label: "Casual" },
-                    { tier: 2, label: "Regular" },
-                    { tier: 3, label: "Competitive" },
-                  ].map((opt) => (
-                    <button
-                      type="button"
-                      key={opt.tier}
-                      onClick={() => setSkillTier(opt.tier)}
-                      className={`py-2 rounded-xl text-xs font-semibold border ${
-                        skillTier === opt.tier
-                          ? "bg-emerald-500/20 border-emerald-400 text-emerald-200"
-                          : "bg-slate-800/60 border-slate-700 text-slate-300"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  4-Digit Passcode (Required)
-                </label>
-                <input
-                  type="password"
-                  required
-                  inputMode="numeric"
-                  minLength={4}
-                  maxLength={4}
-                  value={newPin}
-                  onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
-                  placeholder="Enter 4 digits (e.g. 1234)"
-                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm font-mono tracking-[0.35em] text-white focus:outline-none focus:border-emerald-400"
-                />
-              </div>
-
               <button
                 type="submit"
-                disabled={loading || !newName.trim() || newPin.length !== 4}
+                disabled={loading || !newName.trim()}
                 className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition disabled:opacity-50"
               >
-                {loading ? "Joining..." : "Register & Join (Start at 0.00)"}
-              </button>
-            </form>
-          )}
-
-          {tab === "group" && (
-            <form onSubmit={handleGroupAction} className="space-y-4">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setGroupMode("join")}
-                  className={`py-2 rounded-xl text-xs font-semibold border ${
-                    groupMode === "join"
-                      ? "bg-emerald-500/20 border-emerald-400 text-emerald-200"
-                      : "bg-slate-800/60 border-slate-700 text-slate-300"
-                  }`}
-                >
-                  Join by Code
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGroupMode("create")}
-                  className={`py-2 rounded-xl text-xs font-semibold border ${
-                    groupMode === "create"
-                      ? "bg-emerald-500/20 border-emerald-400 text-emerald-200"
-                      : "bg-slate-800/60 border-slate-700 text-slate-300"
-                  }`}
-                >
-Create New Group
-                </button>
-              </div>
-
-              {groupMode === "join" ? (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    6-Character Game ID
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={6}
-                    value={joinCode}
-                    onChange={(e) =>
-                      setJoinCode(e.target.value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase())
-                    }
-                    placeholder="e.g. K7M9P2"
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm font-mono uppercase tracking-[0.3em] text-white focus:outline-none focus:border-emerald-400"
-                  />
-                </div>
-              ) : (
-                <>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Game / Group Name
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={groupName}
-                      onChange={(e) => setGroupName(e.target.value)}
-                      placeholder="e.g. Weekend Smashers"
-                      className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="col-span-2">
-                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                        Your Name (Host)
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={adminName}
-                        onChange={(e) => setAdminName(e.target.value)}
-                        placeholder="Your name"
-                        className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                        Avatar
-                      </label>
-                      <select
-                        value={adminAvatar}
-                        onChange={(e) => setAdminAvatar(e.target.value)}
-                        className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-base text-white"
-                      >
-                        {AVATARS.map((a) => (
-                          <option key={a} value={a}>
-                            {a}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Host 4-Digit Passcode (Required)
-                    </label>
-                    <input
-                      type="password"
-                      required
-                      inputMode="numeric"
-                      minLength={4}
-                      maxLength={4}
-                      value={adminPin}
-                      onChange={(e) => setAdminPin(e.target.value.replace(/\D/g, ""))}
-                      placeholder="Enter 4 digits"
-                      className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm font-mono tracking-[0.35em] text-white focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-                </>
-              )}
-
-              <button
-                type="submit"
-                disabled={
-                  loading ||
-                  (groupMode === "create" &&
-                    (!groupName.trim() || !adminName.trim() || adminPin.length !== 4))
-                }
-                className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition disabled:opacity-50"
-              >
-                {loading
-                  ? "Working..."
-                  : groupMode === "join"
-                  ? "Join with ID"
-                  : "Create Game & Generate 6-Char ID"}
+                {loading ? "Adding..." : "Add player"}
               </button>
             </form>
           )}

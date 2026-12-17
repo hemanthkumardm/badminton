@@ -9,6 +9,7 @@ import type {
   PollStatus,
   PollVote,
   RotationFormat,
+  Settlement,
   StandaloneHubState,
 } from "./types";
 
@@ -32,6 +33,7 @@ export interface BadmintonStore {
   backendName: "firebase-firestore" | "local-sqlite";
   getHealth(): Promise<{ ok: boolean; mode: string; groups: number }>;
   resolveGroup(groupId?: string | null, inviteCode?: string | null): Promise<Group | null>;
+  ensureStaticGroup(): Promise<Group>;
   getDashboardState(params: {
     groupId?: string | null;
     playerId?: string | null;
@@ -157,7 +159,16 @@ export interface BadmintonStore {
   scoreMatch(input: {
     groupId: string;
     matchId: string;
-    action: "point_a" | "point_b" | "undo" | "set_final" | "start" | "delete";
+    action:
+      | "point_a"
+      | "point_b"
+      | "sub_a"
+      | "sub_b"
+      | "undo"
+      | "set_final"
+      | "finish_now"
+      | "start"
+      | "delete";
     scoreA?: number;
     scoreB?: number;
   }): Promise<{ deleted?: boolean; match?: Match }>;
@@ -177,6 +188,13 @@ export interface BadmintonStore {
   }): Promise<Expense>;
 
   deleteExpense(groupId: string, expenseId: string): Promise<void>;
+
+  createSettlement(input: {
+    groupId: string;
+    fromPlayerId: string;
+    toPlayerId: string;
+    amount: number;
+  }): Promise<Settlement>;
 
   addFriend(input: {
     ownerGroupId?: string | null;

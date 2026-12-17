@@ -1,6 +1,4 @@
-import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
-import { GROUP_COOKIE } from "@/lib/state";
 import { getStore, handleStoreError } from "@/lib/store";
 import type { RotationFormat } from "@/lib/types";
 
@@ -8,13 +6,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const store = getStore();
-    const cookieStore = await cookies();
-
-    const groupId = cookieStore.get(GROUP_COOKIE)?.value;
-    const group = await store.resolveGroup(groupId, null);
-    if (!group) {
-      return Response.json({ error: "Club / group not found" }, { status: 404 });
-    }
+    const group = await store.ensureStaticGroup();
 
     const action = String(body.action || "manual");
 

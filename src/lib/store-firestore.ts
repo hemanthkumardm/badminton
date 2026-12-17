@@ -1,6 +1,6 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
-import { DEFAULT_VENUE_OPTIONS, generateSixCharCode, getTodayDate, hashPin, mapGroup, newId, normalizeExpense } from "./db";
+import { DEFAULT_VENUE_OPTIONS, generateSixCharCode, getTodayDate, hashPin, mapGroup, newId, normalizeExpense, STATIC_GROUP_ID, STATIC_GROUP_NAME, STATIC_INVITE_CODE } from "./db";
 import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
 import { generateNextMatches } from "./rotation";
@@ -16,6 +16,7 @@ import type {
   PlayerNotification,
   Poll,
   PollVote,
+  Settlement,
 } from "./types";
 
 declare global {
@@ -373,6 +374,45 @@ export const firestoreStore: BadmintonStore = {
     return null;
   },
 
+  async ensureStaticGroup() {
+    const db = await getDb();
+    const fixedRef = db.collection("groups").doc(STATIC_GROUP_ID);
+    const fixedSnap = await fixedRef.get();
+    if (fixedSnap.exists) return docToGroup(fixedSnap.data()!);
+
+    const allSnap = await db.collection("groups").get();
+    const existing = allSnap.docs
+      .map((d) => d.data())
+      .sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")))[0];
+    if (existing) {
+      await db.collection("groups").doc(String(existing.id)).update({ name: STATIC_GROUP_NAME });
+      return docToGroup({ ...existing, name: STATIC_GROUP_NAME });
+    }
+
+    const now = new Date().toISOString();
+    const groupData = {
+      id: STATIC_GROUP_ID,
+      name: STATIC_GROUP_NAME,
+      invite_code: STATIC_INVITE_CODE,
+      invite_code_upper: STATIC_INVITE_CODE,
+      default_time: "18:30",
+      time_options: ["06:30", "07:00", "18:00", "18:30", "19:00", "19:30", "21:00"],
+      default_venue: "Vision Arena",
+      venue_options: DEFAULT_VENUE_OPTIONS,
+      default_courts: 1,
+      default_target_points: 21,
+      win_points: 3,
+      close_loss_points: 1,
+      close_loss_margin: 3,
+      attendance_points: 1,
+      upset_bonus: 1,
+      rating_k_factor: 0.3,
+      created_at: now,
+    };
+    await fixedRef.set(groupData);
+    return docToGroup(groupData);
+  },
+
   async getDashboardState({ groupId, playerId, inviteCode }) {
     const db = await getDb();
     const group = await this.resolveGroup(groupId, inviteCode);
@@ -382,7 +422,7 @@ export const firestoreStore: BadmintonStore = {
     const poll = await ensureTodayPollFs(db, group);
     const groupRef = db.collection("groups").doc(group.id);
 
-    const [playersSnap, votesSnap, matchesSnap, ledgerSnap, expensesSnap, shuttleSnap] =
+    const [playersSnap, votesSnap, matchesSnap, ledgerSnap, expensesSnap, shuttleSnap, settlementsSnap] =
       await Promise.all([
         groupRef.collection("players").get(),
         groupRef.collection("polls").doc(todayDate).collection("votes").get(),
@@ -390,6 +430,7 @@ export const firestoreStore: BadmintonStore = {
         groupRef.collection("points_ledger").get(),
         groupRef.collection("expenses").get(),
         groupRef.collection("shuttle_bringers").get(),
+        groupRef.collection("settlements").get(),
       ]);
 
     const rawPlayers = playersSnap.docs
@@ -461,8 +502,11 @@ export const firestoreStore: BadmintonStore = {
 
     const expenses = expensesSnap.docs
       .map((d) => normalizeExpense(d.data() as Expense & Record<string, unknown>))
-      .sort((a, b) => b.created_at.localeCompare(a.created_at))
-      .slice(0, 30);
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+    const settlements = settlementsSnap.docs
+      .map((d) => d.data() as Settlement)
+      .sort((a, b) => b.settled_at.localeCompare(a.settled_at));
 
     let friends: FriendSummary[] = [];
     let notifications: PlayerNotification[] = [];
@@ -484,6 +528,7 @@ export const firestoreStore: BadmintonStore = {
       topDuos,
       recentLedger,
       expenses,
+      settlements,
       friends,
       notifications,
     };
@@ -664,9 +709,10 @@ export const firestoreStore: BadmintonStore = {
       .collection("groups")
       .doc(groupId)
       .collection("players");
+    const cleanName = name.trim();
     const existingSnap = await playersRef.get();
     const dup = existingSnap.docs.find(
-      (d) => String(d.data().name).toLowerCase() === name.toLowerCase()
+      (d) => String(d.data().name).trim().toLowerCase() === cleanName.toLowerCase()
     );
     if (dup) {
       throw new StoreException(
@@ -682,7 +728,7 @@ export const firestoreStore: BadmintonStore = {
       id,
       group_id: groupId,
       player_code: playerCode,
-      name,
+      name: cleanName,
       avatar,
       skill_tier: skillTier,
       singles_rating: 0.0,
@@ -718,11 +764,14 @@ export const firestoreStore: BadmintonStore = {
     if (!targetSnap.exists) throw new StoreException(404, "Player not found");
 
     const target = targetSnap.data()!;
-    const reqSnap = requesterId
-      ? await groupRef.collection("players").doc(requesterId).get()
-      : null;
+    const [reqSnap, allPlayersSnap] = await Promise.all([
+      requesterId ? groupRef.collection("players").doc(requesterId).get() : Promise.resolve(null),
+      groupRef.collection("players").get(),
+    ]);
+    const groupHasAdmin = allPlayersSnap.docs.some((d) => Boolean(d.data().is_admin));
 
     if (
+      groupHasAdmin &&
       !target.is_guest &&
       requesterId !== playerId &&
       !Boolean(reqSnap?.data()?.is_admin)
@@ -1132,23 +1181,40 @@ export const firestoreStore: BadmintonStore = {
       } else if (action === "point_b") {
         scoreB += 1;
         history.push("B");
+      } else if (action === "sub_a") {
+        if (scoreA > 0) scoreA -= 1;
+        const idx = history.lastIndexOf("A");
+        if (idx >= 0) history.splice(idx, 1);
+      } else if (action === "sub_b") {
+        if (scoreB > 0) scoreB -= 1;
+        const idx = history.lastIndexOf("B");
+        if (idx >= 0) history.splice(idx, 1);
       } else if (action === "undo") {
         const last = history.pop();
         if (last === "A" && scoreA > 0) scoreA -= 1;
         if (last === "B" && scoreB > 0) scoreB -= 1;
-      } else if (action === "set_final") {
+      } else if (action === "set_final" || action === "finish_now") {
         scoreA = Math.max(0, Number(setA ?? scoreA));
         scoreB = Math.max(0, Number(setB ?? scoreB));
       } else {
         throw new StoreException(400, "Unknown score action");
       }
 
-      const winner = checkMatchWinner(
-        scoreA,
-        scoreB,
-        match.target_points,
-        match.win_by_two
-      );
+      if (action === "finish_now" && scoreA === scoreB) {
+        throw new StoreException(400, "Enter a winner — scores cannot be tied.");
+      }
+
+      const winner: "A" | "B" | null =
+        action === "finish_now"
+          ? scoreA > scoreB
+            ? "A"
+            : "B"
+          : checkMatchWinner(
+              scoreA,
+              scoreB,
+              match.target_points,
+              match.win_by_two
+            );
       if (action === "set_final" && !winner) {
         throw new StoreException(
           400,
@@ -1159,8 +1225,13 @@ export const firestoreStore: BadmintonStore = {
       const now = new Date().toISOString();
       const nextStatus: Match["status"] = winner ? "completed" : "live";
       const completedAt = winner ? now : null;
+      const effectiveTarget =
+        action === "finish_now"
+          ? Math.max(scoreA, scoreB, 1)
+          : match.target_points;
       const nextMatch: Match = {
         ...match,
+        target_points: effectiveTarget,
         score_a: scoreA,
         score_b: scoreB,
         score_history: history,
@@ -1238,6 +1309,7 @@ export const firestoreStore: BadmintonStore = {
       }
 
       tx.update(matchRef, {
+        target_points: nextMatch.target_points,
         score_a: nextMatch.score_a,
         score_b: nextMatch.score_b,
         score_history: nextMatch.score_history,
@@ -1352,6 +1424,41 @@ export const firestoreStore: BadmintonStore = {
       .collection("expenses")
       .doc(expenseId)
       .delete();
+  },
+
+  async createSettlement({ groupId, fromPlayerId, toPlayerId, amount }) {
+    if (!fromPlayerId || !toPlayerId || fromPlayerId === toPlayerId) {
+      throw new StoreException(400, "Pick two different players.");
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new StoreException(400, "Amount must be positive.");
+    }
+    const db = await getDb();
+    const playersRef = db.collection("groups").doc(groupId).collection("players");
+    const [fromSnap, toSnap] = await Promise.all([
+      playersRef.doc(fromPlayerId).get(),
+      playersRef.doc(toPlayerId).get(),
+    ]);
+    if (!fromSnap.exists || !toSnap.exists) {
+      throw new StoreException(404, "Player not found.");
+    }
+    const id = newId("set");
+    const settledAt = new Date().toISOString();
+    const settlement: Settlement = {
+      id,
+      group_id: groupId,
+      from_player_id: fromPlayerId,
+      to_player_id: toPlayerId,
+      amount: Math.round(amount * 100) / 100,
+      settled_at: settledAt,
+    };
+    await db
+      .collection("groups")
+      .doc(groupId)
+      .collection("settlements")
+      .doc(id)
+      .set(settlement);
+    return settlement;
   },
 
   async addFriend({ ownerGroupId, ownerPlayerId, friendCode }) {

@@ -1,20 +1,11 @@
-import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
-import { GROUP_COOKIE } from "@/lib/state";
 import { getStore, handleStoreError } from "@/lib/store";
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const store = getStore();
-    const cookieStore = await cookies();
-    const group = await store.resolveGroup(
-      cookieStore.get(GROUP_COOKIE)?.value ?? null,
-      null
-    );
-    if (!group) {
-      return Response.json({ error: "Club / group not found" }, { status: 404 });
-    }
+    const group = await store.ensureStaticGroup();
 
     const title = String(body.title || "").trim();
     const amount = Number(body.amount || 0);
@@ -48,14 +39,7 @@ export async function PATCH(request: NextRequest) {
   try {
     const body = await request.json();
     const store = getStore();
-    const cookieStore = await cookies();
-    const group = await store.resolveGroup(
-      cookieStore.get(GROUP_COOKIE)?.value ?? null,
-      null
-    );
-    if (!group) {
-      return Response.json({ error: "Group not found" }, { status: 404 });
-    }
+    const group = await store.ensureStaticGroup();
     const expenseId = String(body.id || "");
     const paidPlayerIds: string[] = Array.isArray(body.paidPlayerIds)
       ? body.paidPlayerIds.map(String)
@@ -81,14 +65,7 @@ export async function DELETE(request: NextRequest) {
       return Response.json({ error: "Expense ID required" }, { status: 400 });
     }
     const store = getStore();
-    const cookieStore = await cookies();
-    const group = await store.resolveGroup(
-      cookieStore.get(GROUP_COOKIE)?.value ?? null,
-      null
-    );
-    if (!group) {
-      return Response.json({ error: "Group not found" }, { status: 404 });
-    }
+    const group = await store.ensureStaticGroup();
     await store.deleteExpense(group.id, id);
     return Response.json({ ok: true });
   } catch (err) {

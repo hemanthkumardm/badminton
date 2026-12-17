@@ -12,12 +12,10 @@ interface Props {
 
 function PlayerChip({
   player,
-  selected,
   tone,
   onClick,
 }: {
   player: Player;
-  selected: boolean;
   tone: "red" | "blue" | "idle";
   onClick: () => void;
 }) {
@@ -26,9 +24,7 @@ function PlayerChip({
       ? "bg-rose-500/20 border-rose-400 text-rose-100"
       : tone === "blue"
         ? "bg-sky-500/20 border-sky-400 text-sky-100"
-        : selected
-          ? "bg-slate-700 border-slate-500 text-white"
-          : "bg-slate-950 border-slate-800 text-slate-400";
+        : "bg-slate-950 border-slate-800 text-slate-400";
   return (
     <button
       type="button"
@@ -44,8 +40,9 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
   const { group, players, leaderboard, matches, todayDate } = state;
   const [teamA, setTeamA] = useState<string[]>([]);
   const [teamB, setTeamB] = useState<string[]>([]);
-  const [scoreA, setScoreA] = useState("");
-  const [scoreB, setScoreB] = useState("");
+  const [winner, setWinner] = useState<"A" | "B" | null>(null);
+  const [scoreAInput, setScoreAInput] = useState("");
+  const [scoreBInput, setScoreBInput] = useState("");
   const [saving, setSaving] = useState(false);
   const [showPoints, setShowPoints] = useState(false);
   const [winPts, setWinPts] = useState(group.win_points);
@@ -58,6 +55,7 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
     [players]
   );
 
+  const liveMatch = matches.find((m) => m.status === "live") || null;
   const todayResults = matches.filter(
     (m) => m.match_date === todayDate && m.status === "completed"
   );
@@ -72,10 +70,12 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
     const side = teamOf(id);
     if (side === "A") {
       setTeamA((prev) => prev.filter((x) => x !== id));
+      if (winner === "A") setWinner(null);
       return;
     }
     if (side === "B") {
       setTeamB((prev) => prev.filter((x) => x !== id));
+      if (winner === "B") setWinner(null);
       return;
     }
     if (teamA.length < 2) {
@@ -90,15 +90,33 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
   async function saveResult(e: React.FormEvent) {
     e.preventDefault();
     if (teamA.length !== 2 || teamB.length !== 2) {
-      notify("Pick 2 players for Red and 2 for Blue.");
+      notify("Pick 2 Red and 2 Blue players.");
       return;
     }
-    const a = Number(scoreA);
-    const b = Number(scoreB);
-    if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b < 0 || a === b) {
-      notify("Enter both scores. Winner must have the higher score.");
+    const hasCustomScores = scoreAInput.trim() !== "" || scoreBInput.trim() !== "";
+    let finalA = winner === "A" ? 21 : 0;
+    let finalB = winner === "B" ? 21 : 0;
+
+    if (hasCustomScores) {
+      finalA = Math.max(0, Number(scoreAInput || 0));
+      finalB = Math.max(0, Number(scoreBInput || 0));
+      if (finalA === finalB) {
+        notify("Scores cannot be tied — enter a winner.");
+        return;
+      }
+      if (winner === "A" && finalA < finalB) {
+        notify("Red score is lower than Blue score.");
+        return;
+      }
+      if (winner === "B" && finalB < finalA) {
+        notify("Blue score is lower than Red score.");
+        return;
+      }
+    } else if (!winner) {
+      notify("Select which team won (or enter scores).");
       return;
     }
+
     setSaving(true);
     try {
       const res = await fetch("/api/matches", {
@@ -108,8 +126,8 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
           action: "record",
           teamAIds: teamA,
           teamBIds: teamB,
-          scoreA: a,
-          scoreB: b,
+          scoreA: finalA,
+          scoreB: finalB,
           matchDate: todayDate,
         }),
       });
@@ -118,10 +136,11 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
         notify(data.error || "Could not save result.");
         return;
       }
-      setScoreA("");
-      setScoreB("");
       setTeamA([]);
       setTeamB([]);
+      setWinner(null);
+      setScoreAInput("");
+      setScoreBInput("");
       await onRefresh();
       notify("Today's result saved.");
     } finally {
@@ -143,6 +162,7 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
       }),
     });
     if (res.ok) {
+      setShowPoints(false);
       await onRefresh();
       notify("Win points saved.");
     }
@@ -166,7 +186,7 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
               <Trophy className="w-4 h-4 text-amber-400" />
               Ranks
             </h2>
-            <p className="text-[11px] text-slate-400">Doubles only · ranked by win points</p>
+            <p className="text-[11px] text-slate-400">Doubles only · wins update ranks</p>
           </div>
           <button
             type="button"
@@ -259,8 +279,10 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
                     )}
                   </div>
                   <p className="text-[11px] text-slate-400">
-                    {entry.doublesWins}W · {entry.doublesLosses}L · rating{" "}
-                    {entry.player.doubles_rating.toFixed(2)}
+                    {entry.doublesWins}W · {entry.doublesLosses}L · Rating{" "}
+                    <span className="text-emerald-300 font-semibold font-mono">
+                      {entry.player.doubles_rating.toFixed(2)}
+                    </span>
                   </p>
                 </div>
               </div>
@@ -285,7 +307,7 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
       <section className="rounded-3xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
         <h3 className="text-sm font-bold text-white">Today&apos;s results</h3>
         <p className="text-[11px] text-slate-400">
-          Pick 2 Red + 2 Blue, then enter the final score. Ranks update from this.
+          Pick 2 Red + 2 Blue, then choose who won.
         </p>
 
         <form onSubmit={saveResult} className="space-y-3">
@@ -296,7 +318,6 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
                 <PlayerChip
                   key={p.id}
                   player={p}
-                  selected={Boolean(side)}
                   tone={side === "A" ? "red" : side === "B" ? "blue" : "idle"}
                   onClick={() => togglePlayer(p.id)}
                 />
@@ -305,36 +326,78 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
           </div>
 
           <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="rounded-2xl bg-rose-950/40 border border-rose-500/30 p-3 space-y-2">
+            <div className="rounded-2xl bg-rose-950/40 border border-rose-500/30 p-3 space-y-1.5">
               <div className="font-bold text-rose-200">Red</div>
               <div className="text-slate-300 min-h-8">
                 {teamA.length ? names(teamA) : "Tap 2 players"}
               </div>
-              <input
-                type="number"
-                min="0"
-                inputMode="numeric"
-                value={scoreA}
-                onChange={(e) => setScoreA(e.target.value)}
-                placeholder="Score"
-                className="w-full rounded-xl bg-slate-950 border border-rose-500/30 px-3 py-2 text-white"
-              />
             </div>
-            <div className="rounded-2xl bg-sky-950/40 border border-sky-500/30 p-3 space-y-2">
+            <div className="rounded-2xl bg-sky-950/40 border border-sky-500/30 p-3 space-y-1.5">
               <div className="font-bold text-sky-200">Blue</div>
               <div className="text-slate-300 min-h-8">
                 {teamB.length ? names(teamB) : "Tap 2 players"}
               </div>
-              <input
-                type="number"
-                min="0"
-                inputMode="numeric"
-                value={scoreB}
-                onChange={(e) => setScoreB(e.target.value)}
-                placeholder="Score"
-                className="w-full rounded-xl bg-slate-950 border border-sky-500/30 px-3 py-2 text-white"
-              />
             </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="number"
+              min={0}
+              max={30}
+              value={scoreAInput}
+              onChange={(e) => {
+                const v = e.target.value;
+                setScoreAInput(v);
+                const b = Number(scoreBInput || 0);
+                if (v !== "" && Number(v) > b) setWinner("A");
+                else if (scoreBInput !== "" && b > Number(v || 0)) setWinner("B");
+              }}
+              placeholder="Red score (optional)"
+              className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+            />
+            <input
+              type="number"
+              min={0}
+              max={30}
+              value={scoreBInput}
+              onChange={(e) => {
+                const v = e.target.value;
+                setScoreBInput(v);
+                const a = Number(scoreAInput || 0);
+                if (v !== "" && Number(v) > a) setWinner("B");
+                else if (scoreAInput !== "" && a > Number(v || 0)) setWinner("A");
+              }}
+              placeholder="Blue score (optional)"
+              className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setWinner("A")}
+              disabled={teamA.length !== 2}
+              className={`py-2.5 rounded-2xl text-xs font-extrabold border disabled:opacity-40 ${
+                winner === "A"
+                  ? "bg-rose-500 border-rose-300 text-white"
+                  : "bg-rose-950/40 border-rose-500/30 text-rose-200"
+              }`}
+            >
+              Red won
+            </button>
+            <button
+              type="button"
+              onClick={() => setWinner("B")}
+              disabled={teamB.length !== 2}
+              className={`py-2.5 rounded-2xl text-xs font-extrabold border disabled:opacity-40 ${
+                winner === "B"
+                  ? "bg-sky-500 border-sky-300 text-white"
+                  : "bg-sky-950/40 border-sky-500/30 text-sky-200"
+              }`}
+            >
+              Blue won
+            </button>
           </div>
 
           <button
@@ -345,6 +408,18 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
             {saving ? "Saving…" : "Save result"}
           </button>
         </form>
+
+        {liveMatch && (
+          <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/35 px-3 py-2 flex items-center justify-between text-xs">
+            <span className="flex items-center gap-1.5 text-emerald-200 font-semibold">
+              <span className="w-2 h-2 rounded-full bg-lime-400 animate-ping" />
+              Live on Watch: {names(liveMatch.team_a_ids)} vs {names(liveMatch.team_b_ids)}
+            </span>
+            <span className="font-mono font-black text-white">
+              {liveMatch.score_a} - {liveMatch.score_b}
+            </span>
+          </div>
+        )}
 
         <div className="space-y-1.5">
           {todayResults.map((m) => {
@@ -363,8 +438,8 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
                     {names(m.team_b_ids)}
                   </span>
                 </div>
-                <span className="font-mono font-black text-white shrink-0">
-                  {m.score_a}–{m.score_b}
+                <span className="text-[10px] font-bold uppercase tracking-wide text-lime-300 shrink-0 font-mono">
+                  {m.score_a}-{m.score_b} · {redWon ? "Red" : "Blue"}
                 </span>
               </div>
             );

@@ -125,6 +125,15 @@ export interface Expense {
   created_at: string;
 }
 
+export interface Settlement {
+  id: string;
+  group_id: string;
+  from_player_id: string;
+  to_player_id: string;
+  amount: number;
+  settled_at: string;
+}
+
 export interface PlayerStats {
   player: Player;
   points: number;
@@ -215,6 +224,7 @@ export interface DashboardState {
   topDuos: DuoStats[];
   recentLedger: (LedgerEntry & { player_name: string; player_avatar: string })[];
   expenses: Expense[];
+  settlements: Settlement[];
   friends: FriendSummary[];
   notifications: PlayerNotification[];
 }

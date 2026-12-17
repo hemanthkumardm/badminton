@@ -1,13 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import {
   CalendarDays,
-  Copy,
   Download,
-  KeyRound,
-  MessageCircle,
   Receipt,
   RefreshCw,
   Trophy,
@@ -15,9 +11,9 @@ import {
   Watch,
   X,
 } from "lucide-react";
-import type { DashboardState, Group, StandaloneHubState } from "@/lib/types";
-import { GameLobbyScreen } from "./GameLobbyScreen";
+import type { DashboardState } from "@/lib/types";
 import { PlayerAuthModal } from "./PlayerAuthModal";
+import { ProfilePanel } from "./ProfilePanel";
 import { RanksTab } from "./RanksTab";
 import { ScoreHubTab } from "./ScoreHubTab";
 import { SplitTab } from "./SplitTab";
@@ -30,15 +26,12 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
+export function BadmintonApp() {
   const [state, setState] = useState<DashboardState | null>(null);
-  const [hubOnlyState, setHubOnlyState] = useState<StandaloneHubState | null>(null);
-  const [needsGroup, setNeedsGroup] = useState(false);
-  const [showGameLobby, setShowGameLobby] = useState(false);
-  const [createdGroup, setCreatedGroup] = useState<Group | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabId>("ranks");
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -54,34 +47,16 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
 
   const fetchState = useCallback(async () => {
     try {
-      const url = inviteCode
-        ? `/api/state?code=${encodeURIComponent(inviteCode)}`
-        : "/api/state";
-      const res = await fetch(url, { cache: "no-store" });
+      const res = await fetch("/api/state", { cache: "no-store" });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        setErrorMsg(d.error || "Could not load game.");
+        setErrorMsg(d.error || "Could not load DBS OJIs.");
         return;
       }
-      const data = (await res.json()) as DashboardState & Partial<StandaloneHubState>;
-      if (data.needsGroup) {
-        setNeedsGroup(true);
-        setHubOnlyState({
-          needsGroup: true,
-          currentPlayer: data.currentPlayer ?? null,
-          summary: data.summary ?? null,
-          friends: data.friends ?? [],
-          notifications: data.notifications ?? [],
-        });
-        setState(null);
-        setErrorMsg(null);
-        return;
-      }
-      setNeedsGroup(false);
-      setHubOnlyState(null);
+      const data = (await res.json()) as DashboardState;
       setState(data);
       setErrorMsg(null);
-      if (!data.currentPlayer && (inviteCode || data.players.length === 0)) {
+      if (!data.currentPlayer) {
         setAuthModalOpen(true);
       }
     } catch {
@@ -89,7 +64,7 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
     } finally {
       setLoading(false);
     }
-  }, [inviteCode]);
+  }, []);
 
   useEffect(() => {
     const initialFetch = window.setTimeout(() => void fetchState(), 0);
@@ -121,14 +96,18 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
     };
   }, [fetchState]);
 
+  const hasLiveMatch = Boolean(state?.matches.some((m) => m.status === "live"));
   useEffect(() => {
-    const interval = setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void fetchState();
-      }
-    }, 10000);
+    const interval = setInterval(
+      () => {
+        if (document.visibilityState === "visible") {
+          void fetchState();
+        }
+      },
+      hasLiveMatch ? 2500 : 10000
+    );
     return () => clearInterval(interval);
-  }, [fetchState]);
+  }, [fetchState, hasLiveMatch]);
 
   if (loading) {
     return (
@@ -141,79 +120,19 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
     );
   }
 
-  if (needsGroup || showGameLobby) {
-    return (
-      <div className="min-h-screen flex flex-col court-grid">
-        <header className="sticky top-0 z-30 backdrop-blur-md bg-[#090f1a]/85 border-b border-slate-800/90">
-          <div className="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-emerald-500 to-lime-400 flex items-center justify-center text-lg shrink-0">
-                🏸
-              </div>
-              <div className="min-w-0">
-                <h1 className="text-sm font-extrabold text-white truncate">SmashClub</h1>
-                <p className="text-[11px] text-slate-400 truncate">Join or host a doubles group</p>
-              </div>
-            </div>
-            <button
-              onClick={() => void fetchState()}
-              title="Refresh"
-              className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400"
-            >
-              <RefreshCw className="w-4 h-4" />
-            </button>
-          </div>
-        </header>
-        <main className="flex-1 max-w-2xl w-full mx-auto px-4 py-4">
-          <GameLobbyScreen
-            embedded
-            defaultHostName={hubOnlyState?.currentPlayer?.name ?? state?.currentPlayer?.name}
-            defaultHostAvatar={hubOnlyState?.currentPlayer?.avatar ?? state?.currentPlayer?.avatar}
-            canCancel={Boolean(state) && showGameLobby}
-            onCancel={() => setShowGameLobby(false)}
-            onJoined={async () => {
-              setShowGameLobby(false);
-              setNeedsGroup(false);
-              await fetchState();
-            }}
-            onHosted={async (newGroup) => {
-              setShowGameLobby(false);
-              setNeedsGroup(false);
-              setCreatedGroup(newGroup);
-              await fetchState();
-            }}
-          />
-        </main>
-      </div>
-    );
-  }
-
   if (errorMsg || !state) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6 court-grid">
         <div className="max-w-sm w-full rounded-3xl bg-slate-900 border border-slate-800 p-6 text-center space-y-3">
           <div className="text-3xl">🏸</div>
-          <h1 className="text-lg font-bold text-white">Game Not Found</h1>
-          <p className="text-xs text-slate-400">
-            {errorMsg || "Check your 6-character Game ID and try again."}
-          </p>
-          <div className="flex gap-2 justify-center">
-            <button
-              onClick={() => {
-                setErrorMsg(null);
-                setShowGameLobby(true);
-              }}
-              className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs"
-            >
-              Join or Host
-            </button>
-            <Link
-              href="/"
-              className="px-4 py-2 rounded-xl bg-slate-800 text-slate-200 font-bold text-xs"
-            >
-              Home
-            </Link>
-          </div>
+          <h1 className="text-lg font-bold text-white">DBS OJIs</h1>
+          <p className="text-xs text-slate-400">{errorMsg || "Could not load."}</p>
+          <button
+            onClick={() => void fetchState()}
+            className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs"
+          >
+            Try again
+          </button>
         </div>
       </div>
     );
@@ -228,18 +147,8 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
               🏸
             </div>
             <div className="min-w-0">
-              <h1 className="text-sm font-extrabold text-white truncate">{state.group.name}</h1>
-              <button
-                type="button"
-                onClick={() => setShowGameLobby(true)}
-                className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1"
-              >
-                <KeyRound className="w-3 h-3 text-emerald-400" />
-                ID{" "}
-                <span className="font-mono font-bold text-emerald-300">
-                  {state.group.invite_code}
-                </span>
-              </button>
+              <h1 className="text-sm font-extrabold text-white truncate">DBS OJIs</h1>
+              <p className="text-[11px] text-slate-400">Doubles · ranks & money</p>
             </div>
           </div>
 
@@ -252,7 +161,13 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
               <RefreshCw className="w-4 h-4" />
             </button>
             <button
-              onClick={() => setAuthModalOpen(true)}
+              onClick={() => {
+                if (state.currentPlayer) {
+                  setProfileOpen(true);
+                } else {
+                  setAuthModalOpen(true);
+                }
+              }}
               className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 ${
                 state.currentPlayer
                   ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200"
@@ -267,7 +182,7 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
               ) : (
                 <>
                   <UserCheck className="w-3.5 h-3.5" />
-                  <span>Pick name</span>
+                  <span>Profile</span>
                 </>
               )}
             </button>
@@ -318,6 +233,7 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
             </div>
           </div>
         )}
+
         {activeTab === "ranks" && (
           <RanksTab state={state} onRefresh={fetchState} notify={notify} />
         )}
@@ -359,12 +275,15 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
-                className={`py-2 rounded-2xl flex flex-col items-center gap-0.5 text-[11px] font-bold ${
+                className={`relative py-2 rounded-2xl flex flex-col items-center gap-0.5 text-[11px] font-bold ${
                   active ? "bg-emerald-500/15 text-emerald-300" : "text-slate-400"
                 }`}
               >
                 <Icon className="w-5 h-5" />
                 <span>{item.label}</span>
+                {item.id === "watch" && hasLiveMatch && (
+                  <span className="absolute top-1.5 right-1/4 w-2 h-2 rounded-full bg-lime-400 animate-ping" />
+                )}
               </button>
             );
           })}
@@ -373,67 +292,25 @@ export function BadmintonApp({ inviteCode }: { inviteCode?: string }) {
 
       {authModalOpen && (
         <PlayerAuthModal
-          group={state.group}
           players={state.players}
           currentPlayer={state.currentPlayer}
           canClose={true}
           onClose={() => setAuthModalOpen(false)}
           onSuccess={fetchState}
-          onHosted={(newGroup) => setCreatedGroup(newGroup)}
         />
       )}
 
-      {createdGroup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-slate-900 border border-emerald-500/40 p-6 text-center space-y-4">
-            <div className="text-4xl">🎉</div>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                Group created
-              </p>
-              <h2 className="text-lg font-extrabold text-white mt-0.5">{createdGroup.name}</h2>
-            </div>
-            <div className="rounded-2xl bg-slate-950 border border-emerald-500/40 py-4 px-3">
-              <div className="text-3xl font-mono font-black tracking-[0.35em] text-lime-300">
-                {createdGroup.invite_code}
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  await navigator.clipboard.writeText(createdGroup.invite_code);
-                  notify(`Copied ${createdGroup.invite_code}`);
-                }}
-                className="py-2.5 px-3 rounded-2xl bg-slate-800 text-xs font-bold text-white flex items-center justify-center gap-1.5"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                Copy ID
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const link = `${window.location.origin}/join/${createdGroup.invite_code}`;
-                  const msg = encodeURIComponent(
-                    `🏸 Join *${createdGroup.name}* on SmashClub!\nGame ID: *${createdGroup.invite_code}*\n${link}`
-                  );
-                  window.open(`https://wa.me/?text=${msg}`, "_blank");
-                }}
-                className="py-2.5 px-3 rounded-2xl bg-[#25D366]/20 border border-[#25D366]/40 text-xs font-bold text-[#4ade80] flex items-center justify-center gap-1.5"
-              >
-                <MessageCircle className="w-3.5 h-3.5" />
-                WhatsApp
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCreatedGroup(null)}
-              className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-lime-400 text-slate-950 font-extrabold text-sm"
-            >
-              Continue
-            </button>
-          </div>
-        </div>
+      {profileOpen && (
+        <ProfilePanel
+          state={state}
+          onClose={() => setProfileOpen(false)}
+          onOpenAuth={() => {
+            setProfileOpen(false);
+            setAuthModalOpen(true);
+          }}
+          onRefresh={fetchState}
+          notify={notify}
+        />
       )}
     </div>
   );

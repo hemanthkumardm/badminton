@@ -8,6 +8,7 @@ import {
   mapLedger,
   mapMatch,
   mapPlayer,
+  mapSettlement,
   mapVote,
   queryAll,
   queryOne,
@@ -55,7 +56,7 @@ export async function getDashboardState(params: {
   const todayDate = getTodayDate();
   const poll = await ensureTodayPoll(db, group);
 
-  const [playerRows, voteRows, matchRows, ledgerRows, shuttleRows, expenseRows] =
+  const [playerRows, voteRows, matchRows, ledgerRows, shuttleRows, expenseRows, settlementRows] =
     await Promise.all([
       queryAll(
         db,
@@ -87,7 +88,12 @@ export async function getDashboardState(params: {
       ),
       queryAll(
         db,
-        "SELECT * FROM expenses WHERE group_id = ? ORDER BY created_at DESC LIMIT 30",
+        "SELECT * FROM expenses WHERE group_id = ? ORDER BY created_at DESC",
+        [group.id]
+      ),
+      queryAll(
+        db,
+        "SELECT * FROM settlements WHERE group_id = ? ORDER BY settled_at DESC",
         [group.id]
       ),
     ]);
@@ -135,6 +141,7 @@ export async function getDashboardState(params: {
   });
 
   const expenses = expenseRows.map(mapExpense);
+  const settlements = settlementRows.map(mapSettlement);
 
   return {
     group,
@@ -148,6 +155,7 @@ export async function getDashboardState(params: {
     topDuos,
     recentLedger,
     expenses,
+    settlements,
     friends: [],
     notifications: [],
   };
