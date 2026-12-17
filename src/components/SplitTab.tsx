@@ -570,163 +570,234 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
             </span>
           </div>
 
+          {/* Player Totals Table */}
           <div className="space-y-1.5">
-            {calc.memberSummaries.map((row) => (
-              <div
-                key={row.player.id}
-                className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs space-y-1"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="font-semibold text-white truncate">
-                      {row.player.avatar} {row.player.name}
-                    </div>
-                    <div className="text-[10px] text-slate-400 font-mono">
-                      Paid ₹{row.paidOut.toFixed(2)} · Share ₹{row.totalShare.toFixed(2)}
-                    </div>
-                  </div>
-                  <span
-                    className={`font-mono font-bold text-xs shrink-0 ${
-                      row.netBalance > 0.01
-                        ? "text-rose-300"
-                        : row.netBalance < -0.01
-                          ? "text-emerald-300"
-                          : "text-slate-400"
-                    }`}
-                  >
-                    {row.netBalance > 0.01
-                      ? `Owes ₹${row.netBalance.toFixed(2)}`
-                      : row.netBalance < -0.01
-                        ? `Gets ₹${Math.abs(row.netBalance).toFixed(2)}`
-                        : "Owes nothing ✓"}
-                  </span>
-                </div>
-                {row.paidEntries.length > 0 && (
-                  <div className="flex flex-wrap gap-1 pt-0.5">
-                    {row.paidEntries.map((entry) => (
-                      <span
-                        key={entry.expenseId}
-                        className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300"
-                      >
-                        {entry.date} · {entry.title}: ₹{entry.amount.toFixed(0)} (₹
-                        {entry.share.toFixed(2)} × {entry.splitCount})
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
+            <div className="text-[11px] font-bold text-slate-300">
+              Player Summary
+            </div>
+            <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-950/70">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 bg-slate-900/80 text-[10px] uppercase tracking-wider text-slate-400">
+                    <th className="py-2 px-3 font-bold">Player</th>
+                    <th className="py-2 px-2.5 text-right font-bold">Paid</th>
+                    <th className="py-2 px-2.5 text-right font-bold">Share</th>
+                    <th className="py-2 px-3 text-right font-bold">Net</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {calc.memberSummaries.map((row) => (
+                    <tr key={row.player.id} className="hover:bg-slate-900/40">
+                      <td className="py-2.5 px-3 align-top">
+                        <div className="font-semibold text-white whitespace-nowrap">
+                          {row.player.avatar} {row.player.name}
+                        </div>
+                        {row.paidEntries.length > 0 && (
+                          <div className="text-[10px] text-slate-400 mt-0.5 space-y-0.5">
+                            {row.paidEntries.map((entry) => (
+                              <div key={entry.expenseId} className="whitespace-nowrap">
+                                {entry.date} · {entry.title} (₹{entry.amount.toFixed(0)})
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono text-slate-200 whitespace-nowrap align-top">
+                        ₹{row.paidOut.toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono text-slate-400 whitespace-nowrap align-top">
+                        ₹{row.totalShare.toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap align-top">
+                        <span
+                          className={`inline-block font-mono text-[11px] font-bold px-2 py-0.5 rounded-lg ${
+                            row.netBalance > 0.01
+                              ? "bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                              : row.netBalance < -0.01
+                                ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                                : "bg-slate-800/80 text-slate-300"
+                          }`}
+                        >
+                          {row.netBalance > 0.01
+                            ? `Owes ₹${row.netBalance.toFixed(2)}`
+                            : row.netBalance < -0.01
+                              ? `Gets ₹${Math.abs(row.netBalance).toFixed(2)}`
+                              : "Owes ₹0 ✓"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
+          {/* Pairwise Date & Reason Table */}
           {calc.pairExplanations.length > 0 && (
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <div className="text-[11px] font-bold text-sky-300">
-                Detailed Pair Summary (Date &amp; Reason)
+                Pair Settlement Summary (Date &amp; Reason)
               </div>
-              {calc.pairExplanations.map((pair) => {
-                const isBalanced = pair.status !== "owes";
-                return (
-                  <div
-                    key={pair.pairKey}
-                    className={`rounded-2xl border p-3 space-y-1.5 ${
-                      pair.status === "balanced_offset"
-                        ? "bg-emerald-500/10 border-emerald-500/30"
-                        : pair.status === "balanced_upi"
-                          ? "bg-sky-500/10 border-sky-500/30"
-                          : "bg-amber-500/10 border-amber-500/30"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-xs font-bold text-white truncate">
-                        {pair.playerA.avatar} {pair.playerA.name} ↔{" "}
-                        {pair.playerB.avatar} {pair.playerB.name}
-                      </div>
-                      <span
-                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
-                          isBalanced
-                            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                            : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                        }`}
-                      >
-                        {pair.status === "balanced_offset"
-                          ? "Equally distributed ✓"
-                          : pair.status === "balanced_upi"
-                            ? "Settled UPI ✓"
-                            : `${pair.debtorName} owes ₹${pair.netAmount.toFixed(2)}`}
-                      </span>
-                    </div>
-                    <p className="text-[11px] leading-relaxed text-slate-200">
-                      {pair.reason}
-                    </p>
-                    <div className="flex flex-wrap gap-1 pt-0.5">
-                      {pair.entries.map((ent, idx) => (
-                        <span
-                          key={`${pair.pairKey}-${idx}`}
-                          className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-950/70 border border-slate-800 text-slate-300"
-                        >
-                          {ent.date} · {ent.payerName} paid ₹{ent.paidAmount.toFixed(0)} (
-                          {ent.title}) → {ent.otherName}&apos;s ₹{ent.share.toFixed(2)}{" "}
-                          <span
-                            className={
-                              ent.settledHow === "Pending"
-                                ? "text-amber-300 font-bold"
-                                : "text-emerald-300 font-bold"
-                            }
-                          >
-                            [{ent.settledHow}]
-                          </span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
+              <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-950/70">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-800 bg-slate-900/80 text-[10px] uppercase tracking-wider text-slate-400">
+                      <th className="py-2 px-3 font-bold whitespace-nowrap">Pair</th>
+                      <th className="py-2 px-2.5 font-bold whitespace-nowrap">Status</th>
+                      <th className="py-2 px-3 font-bold">Date &amp; Reason Breakdown</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {calc.pairExplanations.map((pair) => {
+                      const isBalanced = pair.status !== "owes";
+                      return (
+                        <tr key={pair.pairKey} className="hover:bg-slate-900/40">
+                          <td className="py-2.5 px-3 font-semibold text-white whitespace-nowrap align-top">
+                            {pair.playerA.avatar} {pair.playerA.name} ↔{" "}
+                            {pair.playerB.avatar} {pair.playerB.name}
+                          </td>
+                          <td className="py-2.5 px-2.5 whitespace-nowrap align-top">
+                            <span
+                              className={`inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                                pair.status === "balanced_offset"
+                                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                                  : isBalanced
+                                    ? "bg-sky-500/20 text-sky-300 border border-sky-500/30"
+                                    : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                              }`}
+                            >
+                              {pair.status === "balanced_offset"
+                                ? "Equal ✓"
+                                : pair.status === "balanced_upi"
+                                  ? "UPI Paid ✓"
+                                  : `${pair.debtorName} owes ₹${pair.netAmount.toFixed(2)}`}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px] text-slate-300 min-w-[240px] align-top space-y-1">
+                            <p className="leading-relaxed text-slate-200">{pair.reason}</p>
+                            <div className="flex flex-wrap gap-1">
+                              {pair.entries.map((ent, idx) => (
+                                <span
+                                  key={`${pair.pairKey}-${idx}`}
+                                  className="text-[10px] px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400"
+                                >
+                                  {ent.date} · {ent.payerName} ₹{ent.paidAmount.toFixed(0)} (
+                                  {ent.title}) → ₹{ent.share.toFixed(2)}{" "}
+                                  <span
+                                    className={
+                                      ent.settledHow === "Pending"
+                                        ? "text-amber-300 font-bold"
+                                        : "text-emerald-300 font-bold"
+                                    }
+                                  >
+                                    [{ent.settledHow}]
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
+          {/* Split Log by Date & Reason Table */}
           {calc.timelineRows.length > 0 && (
-            <div className="rounded-2xl bg-slate-950/70 border border-slate-800 p-3 space-y-1.5">
+            <div className="space-y-1.5">
               <div className="text-[11px] font-bold text-slate-300">
-                Date &amp; Reason History
+                Split Log (By Date &amp; Reason)
               </div>
-              {calc.timelineRows.map((row) => (
-                <div
-                  key={row.expenseId}
-                  className="text-[11px] text-slate-300 flex items-start justify-between gap-2"
-                >
-                  <span className="min-w-0">
-                    <span className="font-mono text-slate-400">{row.date}</span> ·{" "}
-                    <span className="font-semibold text-white">{row.title}</span> —{" "}
-                    {row.payerAvatar} {row.payerName} paid ₹{row.amount.toFixed(0)} (₹
-                    {row.share.toFixed(2)} × {row.splitCount})
-                    {row.unpaidNames.length === 0
-                      ? " · All settled ✓"
-                      : ` · Unpaid: ${row.unpaidNames.join(", ")}`}
-                  </span>
-                </div>
-              ))}
+              <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-950/70">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-800 bg-slate-900/80 text-[10px] uppercase tracking-wider text-slate-400">
+                      <th className="py-2 px-3 font-bold">Date</th>
+                      <th className="py-2 px-2.5 font-bold">Reason</th>
+                      <th className="py-2 px-2.5 font-bold">Paid By</th>
+                      <th className="py-2 px-2.5 text-right font-bold">Total</th>
+                      <th className="py-2 px-2.5 text-right font-bold">Each</th>
+                      <th className="py-2 px-3 font-bold">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70 text-[11px]">
+                    {calc.timelineRows.map((row) => (
+                      <tr key={row.expenseId} className="hover:bg-slate-900/40">
+                        <td className="py-2 px-3 font-mono text-slate-400 whitespace-nowrap">
+                          {row.date}
+                        </td>
+                        <td className="py-2 px-2.5 font-semibold text-white whitespace-nowrap">
+                          {row.title}
+                        </td>
+                        <td className="py-2 px-2.5 text-slate-200 whitespace-nowrap">
+                          {row.payerAvatar} {row.payerName}
+                        </td>
+                        <td className="py-2 px-2.5 text-right font-mono font-bold text-emerald-300 whitespace-nowrap">
+                          ₹{row.amount.toFixed(0)}
+                        </td>
+                        <td className="py-2 px-2.5 text-right font-mono text-slate-300 whitespace-nowrap">
+                          ₹{row.share.toFixed(2)} × {row.splitCount}
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap">
+                          {row.unpaidNames.length === 0 ? (
+                            <span className="text-emerald-300 font-bold">All settled ✓</span>
+                          ) : (
+                            <span className="text-amber-300 font-semibold">
+                              Pending: {row.unpaidNames.join(", ")}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
+          {/* Unpaid Shares Table */}
           {calc.pendingLines.length > 0 && (
-            <div className="rounded-2xl bg-slate-950/70 border border-slate-800 p-3 space-y-1">
+            <div className="space-y-1.5">
               <div className="text-[11px] font-bold text-amber-300">
-                Unpaid Line-by-Line Calculation
+                Unpaid Line-by-Line
               </div>
-              {calc.pendingLines.map((line, idx) => (
-                <div
-                  key={`${line.expenseId}-${idx}`}
-                  className="flex items-center justify-between text-[11px] text-slate-300 gap-2"
-                >
-                  <span className="truncate">
-                    {line.date} · {line.debtorName} → {line.creditorName} ({line.title} ·{" "}
-                    {line.formula})
-                  </span>
-                  <span className="font-mono font-bold text-amber-300 shrink-0">
-                    ₹{line.amount.toFixed(2)}
-                  </span>
-                </div>
-              ))}
+              <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-950/70">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead>
+                    <tr className="border-b border-slate-800 bg-slate-900/80 text-[10px] uppercase tracking-wider text-slate-400">
+                      <th className="py-2 px-3 font-bold">Date</th>
+                      <th className="py-2 px-2.5 font-bold">Reason</th>
+                      <th className="py-2 px-2.5 font-bold">Who → To</th>
+                      <th className="py-2 px-2.5 font-bold">Split</th>
+                      <th className="py-2 px-3 text-right font-bold">Due</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70 text-slate-300">
+                    {calc.pendingLines.map((line, idx) => (
+                      <tr key={`${line.expenseId}-${idx}`} className="hover:bg-slate-900/40">
+                        <td className="py-2 px-3 font-mono text-slate-400 whitespace-nowrap">
+                          {line.date}
+                        </td>
+                        <td className="py-2 px-2.5 font-semibold text-white whitespace-nowrap">
+                          {line.title}
+                        </td>
+                        <td className="py-2 px-2.5 whitespace-nowrap">
+                          {line.debtorName} → {line.creditorName}
+                        </td>
+                        <td className="py-2 px-2.5 font-mono text-slate-400 whitespace-nowrap">
+                          {line.formula}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-bold text-amber-300 whitespace-nowrap">
+                          ₹{line.amount.toFixed(2)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </section>
