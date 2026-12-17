@@ -1154,7 +1154,7 @@ export const libsqlStore: BadmintonStore = {
     return mapExpense(row!);
   },
 
-  async updateExpensePayments({ groupId, expenseId, paidPlayerIds, method }) {
+  async updateExpensePayments({ groupId, expenseId, paidPlayerIds, method, actorPlayerId }) {
     const db = await getDb();
     const row = await queryOne(
       db,
@@ -1163,6 +1163,19 @@ export const libsqlStore: BadmintonStore = {
     );
     if (!row) throw new StoreException(404, "Split not found");
     const current = mapExpense(row);
+    if (actorPlayerId) {
+      const prevSet = new Set(current.paid_player_ids);
+      const nextSet = new Set([current.paid_by_player_id, ...paidPlayerIds]);
+      for (const id of current.split_player_ids) {
+        if (id === current.paid_by_player_id || id === actorPlayerId) continue;
+        if (prevSet.has(id) !== nextSet.has(id)) {
+          throw new StoreException(
+            403,
+            "You can only update your own payment from My Profile."
+          );
+        }
+      }
+    }
     const { paidIds, paidDetails } = computeUpdatedPaymentState(
       current,
       paidPlayerIds,

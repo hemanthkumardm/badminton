@@ -288,7 +288,7 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
                                 : "Settled & Paid ✓"}
                         </div>
                       </div>
-                      {iOwe || owesMe ? (
+                      {iOwe ? (
                         <button
                           type="button"
                           disabled={busyId === peer.id}
@@ -297,6 +297,10 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
                         >
                           {busyId === peer.id ? "Saving…" : "Mark paid"}
                         </button>
+                      ) : owesMe ? (
+                        <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-[10px] font-bold text-amber-300 shrink-0">
+                          Pending
+                        </span>
                       ) : unmarked > 0 ? (
                         <button
                           type="button"

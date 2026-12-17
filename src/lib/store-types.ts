@@ -187,6 +187,7 @@ export interface BadmintonStore {
     expenseId: string;
     paidPlayerIds: string[];
     method?: PaymentMethod;
+    actorPlayerId?: string;
   }): Promise<Expense>;
 
   deleteExpense(groupId: string, expenseId: string): Promise<void>;

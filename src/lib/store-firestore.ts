@@ -1418,7 +1418,7 @@ export const firestoreStore: BadmintonStore = {
     return updatedNewExpense;
   },
 
-  async updateExpensePayments({ groupId, expenseId, paidPlayerIds, method }) {
+  async updateExpensePayments({ groupId, expenseId, paidPlayerIds, method, actorPlayerId }) {
     const db = await getDb();
     const ref = db
       .collection("groups")
@@ -1428,6 +1428,19 @@ export const firestoreStore: BadmintonStore = {
     const snap = await ref.get();
     if (!snap.exists) throw new StoreException(404, "Split not found");
     const current = normalizeExpense(snap.data() as Expense & Record<string, unknown>);
+    if (actorPlayerId) {
+      const prevSet = new Set(current.paid_player_ids);
+      const nextSet = new Set([current.paid_by_player_id, ...paidPlayerIds]);
+      for (const id of current.split_player_ids) {
+        if (id === current.paid_by_player_id || id === actorPlayerId) continue;
+        if (prevSet.has(id) !== nextSet.has(id)) {
+          throw new StoreException(
+            403,
+            "You can only update your own payment from My Profile."
+          );
+        }
+      }
+    }
     const { paidIds, paidDetails } = computeUpdatedPaymentState(
       current,
       paidPlayerIds,

@@ -1,4 +1,6 @@
+import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
+import { PLAYER_COOKIE } from "@/lib/state";
 import { getStore, handleStoreError } from "@/lib/store";
 
 export async function POST(request: NextRequest) {
@@ -38,6 +40,14 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   try {
     const body = await request.json();
+    const cookieStore = await cookies();
+    const cookiePlayerId = cookieStore.get(PLAYER_COOKIE)?.value;
+    if (!cookiePlayerId) {
+      return Response.json(
+        { error: "Pick your profile first to update your payment." },
+        { status: 401 }
+      );
+    }
     const store = getStore();
     const group = await store.ensureStaticGroup();
     const expenseId = String(body.id || "");
@@ -53,6 +63,7 @@ export async function PATCH(request: NextRequest) {
       expenseId,
       paidPlayerIds,
       method,
+      actorPlayerId: cookiePlayerId,
     });
     return Response.json({ expense });
   } catch (err) {

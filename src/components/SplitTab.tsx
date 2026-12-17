@@ -3,9 +3,9 @@
 import { useMemo, useState } from "react";
 import {
   Calculator,
-  CheckCheck,
   CheckCircle2,
   Clock,
+  Lock,
   MessageCircle,
   Receipt,
   Trash2,
@@ -13,7 +13,6 @@ import {
 import {
   computeAllPairBalances,
   computeExpenseCalculationSummary,
-  type PairDebt,
 } from "@/lib/balances";
 import type { DashboardState } from "@/lib/types";
 
@@ -36,8 +35,6 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
   const [paidBy, setPaidBy] = useState("");
   const [excludedIds, setExcludedIds] = useState<string[]>([]);
   const [filter, setFilter] = useState<"all" | "unpaid" | "settled">("all");
-  const [method, setMethod] = useState<"UPI" | "Cash">("UPI");
-  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const playerMap = useMemo(
     () => new Map(players.map((p) => [p.id, p])),
@@ -107,79 +104,6 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
     notify("Split deleted.");
   }
 
-  async function togglePaymentStatus(
-    expenseId: string,
-    personId: string,
-    currentPaidIds: string[],
-    payerId: string
-  ) {
-    if (personId === payerId) return;
-    const isPaid = currentPaidIds.includes(personId);
-    const next = isPaid
-      ? currentPaidIds.filter((id) => id !== personId)
-      : [...currentPaidIds, personId];
-    setBusyKey(`exp:${expenseId}:${personId}`);
-    try {
-      const res = await fetch("/api/expenses", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: expenseId, paidPlayerIds: next, method }),
-      });
-      if (!res.ok) {
-        notify("Could not update payment status.");
-        return;
-      }
-      await onRefresh();
-      notify(isPaid ? "Marked as unpaid" : `Marked paid (${method})`);
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
-  async function markAllPaidOnExpense(expenseId: string, allIds: string[]) {
-    setBusyKey(`all:${expenseId}`);
-    try {
-      const res = await fetch("/api/expenses", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: expenseId, paidPlayerIds: allIds, method }),
-      });
-      if (!res.ok) {
-        notify("Could not mark all paid.");
-        return;
-      }
-      await onRefresh();
-      notify(`All members marked paid (${method})!`);
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
-  async function settlePair(debt: PairDebt) {
-    setBusyKey(`settle:${debt.debtor.id}:${debt.creditor.id}`);
-    try {
-      const res = await fetch("/api/settlements", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fromPlayerId: debt.debtor.id,
-          toPlayerId: debt.creditor.id,
-          amount: debt.amount,
-          method,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        notify(data.error || "Could not settle balance.");
-        return;
-      }
-      await onRefresh();
-      notify(`Settled ${debt.debtor.name} → ${debt.creditor.name} (${method})!`);
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
   function sendWhatsAppReminder(params: {
     debtorName: string;
     creditorName: string;
@@ -221,23 +145,13 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
               Payment Status
             </h2>
             <p className="text-[11px] text-slate-400">
-              Live summary across all splits &amp; settlements
+              View-only tracker · players mark their own payments in Profile
             </p>
           </div>
-          <div className="inline-flex rounded-xl bg-slate-950 p-0.5 border border-slate-800 text-[11px] font-bold">
-            {(["UPI", "Cash"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setMethod(m)}
-                className={`px-2.5 py-1 rounded-lg transition ${
-                  method === m ? "bg-emerald-500 text-slate-950" : "text-slate-400"
-                }`}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
+          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-xl bg-slate-950 border border-slate-800 text-slate-400 shrink-0">
+            <Lock className="w-3 h-3 text-emerald-400" />
+            Profile only
+          </span>
         </div>
 
         {pairDebts.length === 0 ? (
@@ -284,14 +198,6 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
                       className="p-2 rounded-xl bg-[#25D366]/15 hover:bg-[#25D366]/25 border border-[#25D366]/40 text-[#4ade80]"
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyKey === key}
-                      onClick={() => settlePair(debt)}
-                      className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold disabled:opacity-50"
-                    >
-                      {busyKey === key ? "…" : `Paid (${method})`}
                     </button>
                   </div>
                 </div>
@@ -477,15 +383,9 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
                   All paid
                 </span>
               ) : (
-                <button
-                  type="button"
-                  disabled={busyKey === `all:${exp.id}`}
-                  onClick={() => markAllPaidOnExpense(exp.id, exp.split_player_ids)}
-                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30"
-                >
-                  <CheckCheck className="w-3 h-3" />
-                  Mark all paid ({method})
-                </button>
+                <span className="text-[10px] font-semibold text-slate-400">
+                  Pay in My Profile
+                </span>
               )}
             </div>
 
@@ -495,7 +395,6 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
                 const isPayer = pid === exp.paid_by_player_id;
                 const isPaid = isPayer || exp.paid_player_ids.includes(pid);
                 const detail = exp.paid_details?.[pid];
-                const btnKey = `exp:${exp.id}:${pid}`;
 
                 return (
                   <div
@@ -506,19 +405,7 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
                         : "bg-amber-500/10 border-amber-400/35 text-amber-100"
                     }`}
                   >
-                    <button
-                      type="button"
-                      disabled={isPayer || busyKey === btnKey}
-                      onClick={() =>
-                        togglePaymentStatus(
-                          exp.id,
-                          pid,
-                          exp.paid_player_ids,
-                          exp.paid_by_player_id
-                        )
-                      }
-                      className="flex-1 flex items-center justify-between gap-2 text-left min-w-0"
-                    >
+                    <div className="flex-1 flex items-center justify-between gap-2 min-w-0">
                       <div className="min-w-0">
                         <div className="font-semibold truncate">
                           {member ? `${member.avatar} ${member.name}` : "?"} · ₹
@@ -526,12 +413,12 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
                         </div>
                         {!isPayer && isPaid && detail && (
                           <div className="text-[10px] text-emerald-300/80">
-                            {detail.method} · {formatShortDate(detail.paid_at)} (tap to undo)
+                            {detail.method} · {formatShortDate(detail.paid_at)}
                           </div>
                         )}
                         {!isPaid && (
-                          <div className="text-[10px] text-amber-300/90">
-                            Tap to mark paid ({method})
+                          <div className="text-[10px] text-amber-300/80">
+                            Updates from {member?.name ?? "player"}&apos;s Profile
                           </div>
                         )}
                       </div>
@@ -542,7 +429,7 @@ export function SplitTab({ state, onRefresh, notify }: Props) {
                       >
                         {isPayer ? "Payer" : isPaid ? "Paid ✓" : "Unpaid"}
                       </span>
-                    </button>
+                    </div>
 
                     {!isPaid && member && payer && (
                       <button
