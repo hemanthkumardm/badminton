@@ -1058,7 +1058,10 @@ export const firestoreStore: BadmintonStore = {
 
     const id = newId("m");
     const now = new Date().toISOString();
-    const date = matchDate || getTodayDate();
+    const date =
+      matchDate && /^\d{4}-\d{2}-\d{2}$/.test(matchDate)
+        ? matchDate
+        : getTodayDate();
     const pts = Number(targetPoints) > 0 ? Number(targetPoints) : group.default_target_points;
 
     const match: Match = {

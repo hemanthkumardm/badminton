@@ -1,8 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Flame, Settings2, Trophy } from "lucide-react";
+import { CalendarDays, Flame, Settings2, Trophy } from "lucide-react";
 import type { DashboardState, Player } from "@/lib/types";
+
+function shiftIsoDate(ymd: string, deltaDays: number): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  if (!y || !m || !d) return ymd;
+  return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10);
+}
 
 interface Props {
   state: DashboardState;
@@ -38,6 +44,7 @@ function PlayerChip({
 
 export function RanksTab({ state, onRefresh, notify }: Props) {
   const { group, players, leaderboard, matches, todayDate } = state;
+  const [selectedDate, setSelectedDate] = useState(todayDate);
   const [teamA, setTeamA] = useState<string[]>([]);
   const [teamB, setTeamB] = useState<string[]>([]);
   const [winner, setWinner] = useState<"A" | "B" | null>(null);
@@ -50,14 +57,17 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
   const [attPts, setAttPts] = useState(group.attendance_points);
   const [upsetPts, setUpsetPts] = useState(group.upset_bonus);
 
+  const yesterdayDate = useMemo(() => shiftIsoDate(todayDate, -1), [todayDate]);
+  const twoDaysAgoDate = useMemo(() => shiftIsoDate(todayDate, -2), [todayDate]);
+
   const playerMap = useMemo(
     () => new Map(players.map((p) => [p.id, p])),
     [players]
   );
 
   const liveMatch = matches.find((m) => m.status === "live") || null;
-  const todayResults = matches.filter(
-    (m) => m.match_date === todayDate && m.status === "completed"
+  const selectedResults = matches.filter(
+    (m) => m.match_date === selectedDate && m.status === "completed"
   );
 
   function teamOf(id: string): "A" | "B" | null {
@@ -128,7 +138,7 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
           teamBIds: teamB,
           scoreA: finalA,
           scoreB: finalB,
-          matchDate: todayDate,
+          matchDate: selectedDate || todayDate,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -142,7 +152,11 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
       setScoreAInput("");
       setScoreBInput("");
       await onRefresh();
-      notify("Today's result saved.");
+      notify(
+        selectedDate === todayDate
+          ? "Saved today's result."
+          : `Saved result for ${selectedDate}.`
+      );
     } finally {
       setSaving(false);
     }
@@ -305,10 +319,51 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
       </section>
 
       <section className="rounded-3xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
-        <h3 className="text-sm font-bold text-white">Today&apos;s results</h3>
-        <p className="text-[11px] text-slate-400">
-          Pick 2 Red + 2 Blue, then choose who won.
-        </p>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+              <CalendarDays className="w-4 h-4 text-emerald-400" />
+              Log Match Result
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              Pick date, 2 Red + 2 Blue players, then choose who won.
+            </p>
+          </div>
+          {selectedDate !== todayDate && (
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+              Backdating {selectedDate.slice(5)}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { date: todayDate, label: "Today" },
+            { date: yesterdayDate, label: "Yesterday" },
+            { date: twoDaysAgoDate, label: "2 days ago" },
+          ].map((opt) => (
+            <button
+              key={opt.date}
+              type="button"
+              onClick={() => setSelectedDate(opt.date)}
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${
+                selectedDate === opt.date
+                  ? "bg-emerald-500 border-emerald-400 text-slate-950"
+                  : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+          <input
+            type="date"
+            max={todayDate}
+            value={selectedDate}
+            onChange={(e) => setSelectedDate(e.target.value || todayDate)}
+            aria-label="Match date"
+            className="flex-1 min-w-[130px] rounded-xl bg-slate-950 border border-slate-800 px-2.5 py-1.5 text-xs text-white"
+          />
+        </div>
 
         <form onSubmit={saveResult} className="space-y-3">
           <div className="flex flex-wrap gap-1.5">
@@ -422,7 +477,11 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
         )}
 
         <div className="space-y-1.5">
-          {todayResults.map((m) => {
+          <div className="text-[11px] font-semibold text-slate-400">
+            {selectedDate === todayDate ? "Today's logged matches" : `Matches on ${selectedDate}`} (
+            {selectedResults.length})
+          </div>
+          {selectedResults.map((m) => {
             const redWon = m.winner === "A";
             return (
               <div
@@ -444,8 +503,10 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
               </div>
             );
           })}
-          {todayResults.length === 0 && (
-            <p className="text-[11px] text-slate-500">No results logged today.</p>
+          {selectedResults.length === 0 && (
+            <p className="text-[11px] text-slate-500">
+              No results logged for {selectedDate === todayDate ? "today" : selectedDate}.
+            </p>
           )}
         </div>
       </section>
