@@ -1,6 +1,6 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
-import { DEFAULT_VENUE_OPTIONS, generateSixCharCode, getTodayDate, hashPin, mapGroup, newId } from "./db";
+import { DEFAULT_VENUE_OPTIONS, generateSixCharCode, getTodayDate, hashPin, mapGroup, newId, normalizeExpense } from "./db";
 import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
 import { generateNextMatches } from "./rotation";
@@ -460,7 +460,7 @@ export const firestoreStore: BadmintonStore = {
     });
 
     const expenses = expensesSnap.docs
-      .map((d) => d.data() as Expense)
+      .map((d) => normalizeExpense(d.data() as Expense & Record<string, unknown>))
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .slice(0, 30);
 
@@ -998,24 +998,26 @@ export const firestoreStore: BadmintonStore = {
     courtNumber,
     targetPoints,
     winByTwo,
+    matchDate,
   }) {
     const db = await getDb();
     const group = await this.resolveGroup(groupId, null);
     if (!group) throw new StoreException(404, "Club / group not found");
+    if (teamAIds.length !== 2 || teamBIds.length !== 2) {
+      throw new StoreException(400, "Doubles only: pick 2 players on each side.");
+    }
 
     const id = newId("m");
     const now = new Date().toISOString();
-    const today = getTodayDate();
-    const pts = [11, 15, 21].includes(Number(targetPoints))
-      ? Number(targetPoints)
-      : group.default_target_points;
+    const date = matchDate || getTodayDate();
+    const pts = Number(targetPoints) > 0 ? Number(targetPoints) : group.default_target_points;
 
     const match: Match = {
       id,
       group_id: group.id,
-      match_date: today,
+      match_date: date,
       court_number: Math.max(1, Math.min(12, courtNumber)),
-      mode: teamAIds.length === 1 ? "singles" : "doubles",
+      mode: "doubles",
       format_label: "Manual",
       target_points: pts,
       win_by_two: winByTwo,
@@ -1039,6 +1041,42 @@ export const firestoreStore: BadmintonStore = {
       .doc(id)
       .set(match);
     return match;
+  },
+
+  async recordDoublesResult({
+    groupId,
+    teamAIds,
+    teamBIds,
+    scoreA,
+    scoreB,
+    matchDate,
+  }) {
+    if (scoreA === scoreB) {
+      throw new StoreException(400, "Enter a winner — scores cannot be tied.");
+    }
+    const unique = new Set([...teamAIds, ...teamBIds]);
+    if (unique.size !== 4) {
+      throw new StoreException(400, "Pick four different players for doubles.");
+    }
+    const target = Math.max(Number(scoreA), Number(scoreB), 1);
+    const match = await this.createManualMatch({
+      groupId,
+      teamAIds,
+      teamBIds,
+      courtNumber: 1,
+      targetPoints: target,
+      winByTwo: false,
+      matchDate,
+    });
+    const result = await this.scoreMatch({
+      groupId,
+      matchId: match.id,
+      action: "set_final",
+      scoreA: Number(scoreA),
+      scoreB: Number(scoreB),
+    });
+    if (!result.match) throw new StoreException(500, "Could not save the result.");
+    return result.match;
   },
 
   async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB }) {
@@ -1273,6 +1311,7 @@ export const firestoreStore: BadmintonStore = {
       amount: Math.round(amount * 100) / 100,
       paid_by_player_id: paidByPlayerId,
       split_player_ids: splitPlayerIds,
+      paid_player_ids: [paidByPlayerId],
       created_at: now,
     };
     await db
@@ -1282,6 +1321,27 @@ export const firestoreStore: BadmintonStore = {
       .doc(id)
       .set(expense);
     return expense;
+  },
+
+  async updateExpensePayments({ groupId, expenseId, paidPlayerIds }) {
+    const db = await getDb();
+    const ref = db
+      .collection("groups")
+      .doc(groupId)
+      .collection("expenses")
+      .doc(expenseId);
+    const snap = await ref.get();
+    if (!snap.exists) throw new StoreException(404, "Split not found");
+    const current = normalizeExpense(snap.data() as Expense & Record<string, unknown>);
+    const allowed = new Set(current.split_player_ids);
+    const next = Array.from(
+      new Set([
+        current.paid_by_player_id,
+        ...paidPlayerIds.filter((id) => allowed.has(id)),
+      ])
+    );
+    await ref.update({ paid_player_ids: next });
+    return { ...current, paid_player_ids: next };
   },
 
   async deleteExpense(groupId, expenseId) {

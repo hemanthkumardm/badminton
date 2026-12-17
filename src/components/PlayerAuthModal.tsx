@@ -214,7 +214,7 @@ export function PlayerAuthModal({
             }`}
           >
             <KeyRound className="w-3.5 h-3.5" />
-            Club / Game ID
+Game ID
           </button>
         </div>
 
@@ -259,7 +259,7 @@ export function PlayerAuthModal({
                         {p.has_pin && <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
                       </div>
                       <div className="text-[11px] text-slate-400 font-mono">
-                        S {p.singles_rating.toFixed(2)} · D {p.doubles_rating.toFixed(2)}
+                        Doubles {p.doubles_rating.toFixed(2)}
                       </div>
                     </div>
                   </button>
@@ -441,7 +441,7 @@ export function PlayerAuthModal({
                       : "bg-slate-800/60 border-slate-700 text-slate-300"
                   }`}
                 >
-                  Create New Club / Group
+Create New Group
                 </button>
               </div>
 

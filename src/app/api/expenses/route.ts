@@ -44,6 +44,36 @@ export async function POST(request: NextRequest) {
   }
 }
 
+export async function PATCH(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const store = getStore();
+    const cookieStore = await cookies();
+    const group = await store.resolveGroup(
+      cookieStore.get(GROUP_COOKIE)?.value ?? null,
+      null
+    );
+    if (!group) {
+      return Response.json({ error: "Group not found" }, { status: 404 });
+    }
+    const expenseId = String(body.id || "");
+    const paidPlayerIds: string[] = Array.isArray(body.paidPlayerIds)
+      ? body.paidPlayerIds.map(String)
+      : [];
+    if (!expenseId) {
+      return Response.json({ error: "Expense ID required" }, { status: 400 });
+    }
+    const expense = await store.updateExpensePayments({
+      groupId: group.id,
+      expenseId,
+      paidPlayerIds,
+    });
+    return Response.json({ expense });
+  } catch (err) {
+    return handleStoreError(err);
+  }
+}
+
 export async function DELETE(request: NextRequest) {
   try {
     const id = request.nextUrl.searchParams.get("id");

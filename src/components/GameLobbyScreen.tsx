@@ -114,7 +114,7 @@ export function GameLobbyScreen({
           </div>
           <h1 className="text-xl font-black text-white">SmashClub Badminton</h1>
           <p className="text-xs text-emerald-200/80">
-            Join any club or game with its 6-character ID, or host a new public session
+            Join a doubles group with its 6-character ID, or host a new one
           </p>
         </div>
 

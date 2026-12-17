@@ -121,6 +121,7 @@ export interface Expense {
   amount: number;
   paid_by_player_id: string;
   split_player_ids: string[];
+  paid_player_ids: string[];
   created_at: string;
 }
 

@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SmashClub — Badminton Match & Rating Hub",
+  title: "SmashClub — Doubles ranks & split",
   description:
-    "Daily RSVP polls, live courtside scoreboard, friend invites, and 0.00-5.00 player ratings for any badminton club or crew.",
+    "Log doubles results, browse scores by date, split money, and optionally score on a watch.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,

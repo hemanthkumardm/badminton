@@ -740,30 +740,31 @@ export const libsqlStore: BadmintonStore = {
     courtNumber,
     targetPoints,
     winByTwo,
+    matchDate,
   }) {
     const db = await getDb();
     const group = await resolveLibsqlGroup(groupId, null);
     if (!group) throw new StoreException(404, "Club / group not found");
+    if (teamAIds.length !== 2 || teamBIds.length !== 2) {
+      throw new StoreException(400, "Doubles only: pick 2 players on each side.");
+    }
 
     const id = newId("m");
     const now = new Date().toISOString();
-    const today = getTodayDate();
-    const pts = [11, 15, 21].includes(Number(targetPoints))
-      ? Number(targetPoints)
-      : group.default_target_points;
+    const date = matchDate || getTodayDate();
+    const pts = Number(targetPoints) > 0 ? Number(targetPoints) : group.default_target_points;
 
     await db.execute({
       sql: `INSERT INTO matches (
         id, group_id, match_date, court_number, mode, format_label, target_points,
         win_by_two, team_a_ids, team_b_ids, score_a, score_b, score_history,
         rating_changes, status, winner, started_at, completed_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, 'Manual', ?, ?, ?, ?, 0, 0, '[]', '[]', 'live', NULL, ?, NULL, ?)`,
+      ) VALUES (?, ?, ?, ?, 'doubles', 'Manual', ?, ?, ?, ?, 0, 0, '[]', '[]', 'live', NULL, ?, NULL, ?)`,
       args: [
         id,
         group.id,
-        today,
+        date,
         Math.max(1, Math.min(12, courtNumber)),
-        teamAIds.length === 1 ? "singles" : "doubles",
         pts,
         winByTwo ? 1 : 0,
         JSON.stringify(teamAIds),
@@ -774,6 +775,42 @@ export const libsqlStore: BadmintonStore = {
     });
     const row = await queryOne(db, "SELECT * FROM matches WHERE id = ?", [id]);
     return mapMatch(row!);
+  },
+
+  async recordDoublesResult({
+    groupId,
+    teamAIds,
+    teamBIds,
+    scoreA,
+    scoreB,
+    matchDate,
+  }) {
+    if (scoreA === scoreB) {
+      throw new StoreException(400, "Enter a winner — scores cannot be tied.");
+    }
+    const unique = new Set([...teamAIds, ...teamBIds]);
+    if (unique.size !== 4) {
+      throw new StoreException(400, "Pick four different players for doubles.");
+    }
+    const target = Math.max(Number(scoreA), Number(scoreB), 1);
+    const match = await this.createManualMatch({
+      groupId,
+      teamAIds,
+      teamBIds,
+      courtNumber: 1,
+      targetPoints: target,
+      winByTwo: false,
+      matchDate,
+    });
+    const result = await this.scoreMatch({
+      groupId,
+      matchId: match.id,
+      action: "set_final",
+      scoreA: Number(scoreA),
+      scoreB: Number(scoreB),
+    });
+    if (!result.match) throw new StoreException(500, "Could not save the result.");
+    return result.match;
   },
 
   async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB }) {
@@ -977,8 +1014,8 @@ export const libsqlStore: BadmintonStore = {
 
     await db.execute({
       sql: `INSERT INTO expenses (
-        id, group_id, expense_date, title, amount, paid_by_player_id, split_player_ids, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, group_id, expense_date, title, amount, paid_by_player_id, split_player_ids, paid_player_ids, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         groupId,
@@ -987,11 +1024,35 @@ export const libsqlStore: BadmintonStore = {
         Math.round(amount * 100) / 100,
         paidByPlayerId,
         JSON.stringify(splitPlayerIds),
+        JSON.stringify([paidByPlayerId]),
         now,
       ],
     });
     const row = await queryOne(db, "SELECT * FROM expenses WHERE id = ?", [id]);
     return mapExpense(row!);
+  },
+
+  async updateExpensePayments({ groupId, expenseId, paidPlayerIds }) {
+    const db = await getDb();
+    const row = await queryOne(
+      db,
+      "SELECT * FROM expenses WHERE id = ? AND group_id = ?",
+      [expenseId, groupId]
+    );
+    if (!row) throw new StoreException(404, "Split not found");
+    const current = mapExpense(row);
+    const allowed = new Set(current.split_player_ids);
+    const next = Array.from(
+      new Set([
+        current.paid_by_player_id,
+        ...paidPlayerIds.filter((id) => allowed.has(id)),
+      ])
+    );
+    await db.execute({
+      sql: "UPDATE expenses SET paid_player_ids = ? WHERE id = ? AND group_id = ?",
+      args: [JSON.stringify(next), expenseId, groupId],
+    });
+    return { ...current, paid_player_ids: next };
   },
 
   async deleteExpense(groupId, expenseId) {

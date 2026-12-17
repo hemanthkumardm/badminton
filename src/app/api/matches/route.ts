@@ -42,6 +42,36 @@ export async function POST(request: NextRequest) {
       return Response.json(result, { status: 201 });
     }
 
+    if (action === "record") {
+      const teamAIds: string[] = Array.isArray(body.teamAIds)
+        ? body.teamAIds.map(String)
+        : [];
+      const teamBIds: string[] = Array.isArray(body.teamBIds)
+        ? body.teamBIds.map(String)
+        : [];
+      if (teamAIds.length !== 2 || teamBIds.length !== 2) {
+        return Response.json(
+          { error: "Doubles only: pick 2 players on each side." },
+          { status: 400 }
+        );
+      }
+      if (teamAIds.some((id) => teamBIds.includes(id))) {
+        return Response.json(
+          { error: "A player cannot be on both teams." },
+          { status: 400 }
+        );
+      }
+      const match = await store.recordDoublesResult({
+        groupId: group.id,
+        teamAIds,
+        teamBIds,
+        scoreA: Number(body.scoreA || 0),
+        scoreB: Number(body.scoreB || 0),
+        matchDate: body.matchDate ? String(body.matchDate) : undefined,
+      });
+      return Response.json({ match }, { status: 201 });
+    }
+
     if (action === "manual") {
       const teamAIds: string[] = Array.isArray(body.teamAIds)
         ? body.teamAIds.map(String)
@@ -50,20 +80,15 @@ export async function POST(request: NextRequest) {
         ? body.teamBIds.map(String)
         : [];
 
-      if (
-        teamAIds.length === 0 ||
-        teamBIds.length === 0 ||
-        teamAIds.length !== teamBIds.length ||
-        teamAIds.length > 2
-      ) {
+      if (teamAIds.length !== 2 || teamBIds.length !== 2) {
         return Response.json(
-          { error: "Pick 1v1 (Singles) or 2v2 (Doubles) with equal team sizes." },
+          { error: "Doubles only: pick 2 players on each side." },
           { status: 400 }
         );
       }
       if (teamAIds.some((id) => teamBIds.includes(id))) {
         return Response.json(
-          { error: "A player cannot be on both Team A and Team B." },
+          { error: "A player cannot be on both teams." },
           { status: 400 }
         );
       }
@@ -75,6 +100,7 @@ export async function POST(request: NextRequest) {
         courtNumber: Number(body.courtNumber || 1),
         targetPoints: body.targetPoints ? Number(body.targetPoints) : undefined,
         winByTwo: body.winByTwo !== false,
+        matchDate: body.matchDate ? String(body.matchDate) : undefined,
       });
 
       return Response.json({ match }, { status: 201 });

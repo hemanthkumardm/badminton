@@ -223,6 +223,7 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
       amount REAL NOT NULL,
       paid_by_player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
       split_player_ids TEXT NOT NULL,
+      paid_player_ids TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL
     );
 
@@ -272,6 +273,7 @@ async function initializeSchemaAndSeed(client: Client): Promise<Client> {
     "ALTER TABLE polls ADD COLUMN venue TEXT NOT NULL DEFAULT 'Vision Arena'",
     "ALTER TABLE polls ADD COLUMN court_number INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE players ADD COLUMN player_code TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE expenses ADD COLUMN paid_player_ids TEXT NOT NULL DEFAULT '[]'",
   ];
   for (const sql of migrations) {
     try {
@@ -412,15 +414,53 @@ export function mapLedger(row: Record<string, unknown>): LedgerEntry {
 }
 
 export function mapExpense(row: Record<string, unknown>): Expense {
+  const paidBy = String(row.paid_by_player_id);
+  const splitIds: string[] = JSON.parse(String(row.split_player_ids || "[]"));
+  let paidIds: string[] = [];
+  try {
+    paidIds = JSON.parse(String(row.paid_player_ids || "[]"));
+  } catch {
+    paidIds = [];
+  }
+  if (!Array.isArray(paidIds) || paidIds.length === 0) {
+    paidIds = [paidBy];
+  } else if (!paidIds.includes(paidBy)) {
+    paidIds = [paidBy, ...paidIds];
+  }
   return {
     id: String(row.id),
     group_id: String(row.group_id),
     expense_date: String(row.expense_date),
     title: String(row.title),
     amount: Number(row.amount),
-    paid_by_player_id: String(row.paid_by_player_id),
-    split_player_ids: JSON.parse(String(row.split_player_ids || "[]")),
+    paid_by_player_id: paidBy,
+    split_player_ids: splitIds,
+    paid_player_ids: paidIds,
     created_at: String(row.created_at),
+  };
+}
+
+export function normalizeExpense(raw: Partial<Expense> & Record<string, unknown>): Expense {
+  const paidBy = String(raw.paid_by_player_id || "");
+  const splitIds = Array.isArray(raw.split_player_ids)
+    ? raw.split_player_ids.map(String)
+    : [];
+  const paidIdsRaw = Array.isArray(raw.paid_player_ids)
+    ? raw.paid_player_ids.map(String)
+    : [];
+  const paidIds = paidIdsRaw.length === 0 ? [paidBy] : paidIdsRaw.includes(paidBy)
+    ? paidIdsRaw
+    : [paidBy, ...paidIdsRaw];
+  return {
+    id: String(raw.id),
+    group_id: String(raw.group_id),
+    expense_date: String(raw.expense_date),
+    title: String(raw.title),
+    amount: Number(raw.amount),
+    paid_by_player_id: paidBy,
+    split_player_ids: splitIds,
+    paid_player_ids: paidIds,
+    created_at: String(raw.created_at),
   };
 }
 

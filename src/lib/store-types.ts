@@ -142,6 +142,16 @@ export interface BadmintonStore {
     courtNumber: number;
     targetPoints?: number;
     winByTwo: boolean;
+    matchDate?: string;
+  }): Promise<Match>;
+
+  recordDoublesResult(input: {
+    groupId: string;
+    teamAIds: string[];
+    teamBIds: string[];
+    scoreA: number;
+    scoreB: number;
+    matchDate?: string;
   }): Promise<Match>;
 
   scoreMatch(input: {
@@ -158,6 +168,12 @@ export interface BadmintonStore {
     amount: number;
     paidByPlayerId: string;
     splitPlayerIds: string[];
+  }): Promise<Expense>;
+
+  updateExpensePayments(input: {
+    groupId: string;
+    expenseId: string;
+    paidPlayerIds: string[];
   }): Promise<Expense>;
 
   deleteExpense(groupId: string, expenseId: string): Promise<void>;
