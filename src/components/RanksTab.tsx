@@ -3,38 +3,13 @@
 import { useMemo, useState } from "react";
 import { CalendarDays, Flame, Settings2, Trash2, Trophy } from "lucide-react";
 import { shiftIsoDate } from "@/lib/date";
-import type { DashboardState, Player } from "@/lib/types";
+import { TeamSplitPicker } from "@/components/TeamSplitPicker";
+import type { DashboardState } from "@/lib/types";
 
 interface Props {
   state: DashboardState;
   onRefresh: () => Promise<void>;
   notify: (msg: string) => void;
-}
-
-function PlayerChip({
-  player,
-  tone,
-  onClick,
-}: {
-  player: Player;
-  tone: "red" | "blue" | "idle";
-  onClick: () => void;
-}) {
-  const cls =
-    tone === "red"
-      ? "bg-rose-500/20 border-rose-400 text-rose-100"
-      : tone === "blue"
-        ? "bg-sky-500/20 border-sky-400 text-sky-100"
-        : "bg-slate-950 border-slate-800 text-slate-400";
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border ${cls}`}
-    >
-      {player.avatar} {player.name}
-    </button>
-  );
 }
 
 export function RanksTab({ state, onRefresh, notify }: Props) {
@@ -77,31 +52,34 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
     }
   }
 
-  function teamOf(id: string): "A" | "B" | null {
-    if (teamA.includes(id)) return "A";
-    if (teamB.includes(id)) return "B";
-    return null;
-  }
-
-  function togglePlayer(id: string) {
-    const side = teamOf(id);
-    if (side === "A") {
-      setTeamA((prev) => prev.filter((x) => x !== id));
-      if (winner === "A") setWinner(null);
+  function toggleSidePlayer(id: string, side: "red" | "blue") {
+    if (side === "red") {
+      setTeamA((prev) => {
+        if (prev.includes(id)) {
+          if (winner === "A") setWinner(null);
+          return prev.filter((x) => x !== id);
+        }
+        if (prev.length >= teamSize) return prev;
+        setTeamB((b) => {
+          if (b.includes(id) && winner === "B") setWinner(null);
+          return b.filter((x) => x !== id);
+        });
+        return [...prev, id];
+      });
       return;
     }
-    if (side === "B") {
-      setTeamB((prev) => prev.filter((x) => x !== id));
-      if (winner === "B") setWinner(null);
-      return;
-    }
-    if (teamA.length < teamSize) {
-      setTeamA((prev) => [...prev, id]);
-      return;
-    }
-    if (teamB.length < teamSize) {
-      setTeamB((prev) => [...prev, id]);
-    }
+    setTeamB((prev) => {
+      if (prev.includes(id)) {
+        if (winner === "B") setWinner(null);
+        return prev.filter((x) => x !== id);
+      }
+      if (prev.length >= teamSize) return prev;
+      setTeamA((a) => {
+        if (a.includes(id) && winner === "A") setWinner(null);
+        return a.filter((x) => x !== id);
+      });
+      return [...prev, id];
+    });
   }
 
   async function saveResult(e: React.FormEvent) {
@@ -424,38 +402,13 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
         </div>
 
         <form onSubmit={saveResult} className="space-y-3">
-          <div className="flex flex-wrap gap-1.5">
-            {players.map((p) => {
-              const side = teamOf(p.id);
-              return (
-                <PlayerChip
-                  key={p.id}
-                  player={p}
-                  tone={side === "A" ? "red" : side === "B" ? "blue" : "idle"}
-                  onClick={() => togglePlayer(p.id)}
-                />
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="rounded-2xl bg-rose-950/40 border border-rose-500/30 p-3 space-y-1.5">
-              <div className="font-bold text-rose-200">Red</div>
-              <div className="text-slate-300 min-h-8">
-                {teamA.length
-                  ? names(teamA)
-                  : `Tap ${teamSize} player${teamSize === 1 ? "" : "s"}`}
-              </div>
-            </div>
-            <div className="rounded-2xl bg-sky-950/40 border border-sky-500/30 p-3 space-y-1.5">
-              <div className="font-bold text-sky-200">Blue</div>
-              <div className="text-slate-300 min-h-8">
-                {teamB.length
-                  ? names(teamB)
-                  : `Tap ${teamSize} player${teamSize === 1 ? "" : "s"}`}
-              </div>
-            </div>
-          </div>
+          <TeamSplitPicker
+            players={players}
+            redIds={teamA}
+            blueIds={teamB}
+            teamSize={teamSize}
+            onToggle={toggleSidePlayer}
+          />
 
           <div className="grid grid-cols-2 gap-2">
             <input

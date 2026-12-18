@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bluetooth, Copy, Lock, QrCode, Radio, Trash2, Watch } from "lucide-react";
 import QRCode from "qrcode";
 import { getCapForTarget } from "@/lib/rules";
+import { TeamSplitPicker } from "@/components/TeamSplitPicker";
 import type { DashboardState, Match, Player } from "@/lib/types";
 
 export type WatchTeamMode = "all" | "red" | "blue";
@@ -720,46 +721,13 @@ export function WatchTab({
           ))}
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-2xl bg-rose-950/40 border border-rose-500/30 p-3 space-y-2">
-            <p className="text-xs font-bold text-rose-200">
-              Red ({redIds.length}/{teamSize})
-            </p>
-            {players.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => toggle(p.id, "red")}
-                className={`w-full text-left px-2 py-1.5 rounded-lg text-[11px] border ${
-                  redIds.includes(p.id)
-                    ? "bg-rose-500/30 border-rose-300 text-white"
-                    : "bg-slate-950 border-slate-800 text-slate-400"
-                }`}
-              >
-                {p.avatar} {p.name}
-              </button>
-            ))}
-          </div>
-          <div className="rounded-2xl bg-sky-950/40 border border-sky-500/30 p-3 space-y-2">
-            <p className="text-xs font-bold text-sky-200">
-              Blue ({blueIds.length}/{teamSize})
-            </p>
-            {players.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => toggle(p.id, "blue")}
-                className={`w-full text-left px-2 py-1.5 rounded-lg text-[11px] border ${
-                  blueIds.includes(p.id)
-                    ? "bg-sky-500/30 border-sky-300 text-white"
-                    : "bg-slate-950 border-slate-800 text-slate-400"
-                }`}
-              >
-                {p.avatar} {p.name}
-              </button>
-            ))}
-          </div>
-        </div>
+        <TeamSplitPicker
+          players={players}
+          redIds={redIds}
+          blueIds={blueIds}
+          teamSize={teamSize}
+          onToggle={toggle}
+        />
 
         <button
           type="button"
