@@ -23,7 +23,7 @@ import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
 import { computeAutoTieUpdates, computeUpdatedPaymentState } from "./balances";
 import { generateNextMatches } from "./rotation";
-import { checkMatchWinner, computeMatchRewards } from "./rules";
+import { checkMatchWinner, computeMatchRewards, recomputeAllMatchRewards } from "./rules";
 import { getDashboardState as getLibsqlDashboardState, resolveGroup as resolveLibsqlGroup } from "./state";
 import { StoreException, type BadmintonStore } from "./store-types";
 import type {
@@ -803,8 +803,13 @@ export const libsqlStore: BadmintonStore = {
     const db = await getDb();
     const group = await resolveLibsqlGroup(groupId, null);
     if (!group) throw new StoreException(404, "Club / group not found");
-    if (teamAIds.length !== 2 || teamBIds.length !== 2) {
-      throw new StoreException(400, "Doubles only: pick 2 players on each side.");
+    const isSingles = teamAIds.length === 1 && teamBIds.length === 1;
+    const isDoubles = teamAIds.length === 2 && teamBIds.length === 2;
+    if (!isSingles && !isDoubles) {
+      throw new StoreException(
+        400,
+        "Pick 1 player each for Singles or 2 players each for Doubles."
+      );
     }
 
     const id = newId("m");
@@ -820,12 +825,13 @@ export const libsqlStore: BadmintonStore = {
         id, group_id, match_date, court_number, mode, format_label, target_points,
         win_by_two, team_a_ids, team_b_ids, score_a, score_b, score_history,
         rating_changes, status, winner, started_at, completed_at, created_at
-      ) VALUES (?, ?, ?, ?, 'doubles', 'Manual', ?, ?, ?, ?, 0, 0, '[]', '[]', 'live', NULL, ?, NULL, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, 'Manual', ?, ?, ?, ?, 0, 0, '[]', '[]', 'live', NULL, ?, NULL, ?)`,
       args: [
         id,
         group.id,
         date,
         Math.max(1, Math.min(12, courtNumber)),
+        isSingles ? "singles" : "doubles",
         pts,
         winByTwo ? 1 : 0,
         JSON.stringify(teamAIds),
@@ -849,9 +855,17 @@ export const libsqlStore: BadmintonStore = {
     if (scoreA === scoreB) {
       throw new StoreException(400, "Enter a winner — scores cannot be tied.");
     }
+    const isSingles = teamAIds.length === 1 && teamBIds.length === 1;
+    const isDoubles = teamAIds.length === 2 && teamBIds.length === 2;
+    if (!isSingles && !isDoubles) {
+      throw new StoreException(
+        400,
+        "Pick 1 player each for Singles or 2 players each for Doubles."
+      );
+    }
     const unique = new Set([...teamAIds, ...teamBIds]);
-    if (unique.size !== 4) {
-      throw new StoreException(400, "Pick four different players for doubles.");
+    if (unique.size !== teamAIds.length + teamBIds.length) {
+      throw new StoreException(400, "Players on Red and Blue must all be different.");
     }
     const target = Math.max(Number(scoreA), Number(scoreB), 1);
     const match = await this.createManualMatch({
@@ -874,6 +888,87 @@ export const libsqlStore: BadmintonStore = {
     return result.match;
   },
 
+  async deleteMatch(groupId, matchId) {
+    const db = await getDb();
+    const group = await resolveLibsqlGroup(groupId, null);
+    if (!group) throw new StoreException(404, "Club / group not found");
+
+    const row = await queryOne(
+      db,
+      "SELECT * FROM matches WHERE id = ? AND group_id = ?",
+      [matchId, group.id]
+    );
+    if (!row) throw new StoreException(404, "Match not found");
+
+    const wasCompleted = String(row.status) === "completed";
+    if (!wasCompleted) {
+      await db.execute({ sql: "DELETE FROM matches WHERE id = ?", args: [matchId] });
+      return { deleted: true };
+    }
+
+    const tx = await db.transaction("write");
+    try {
+      await tx.execute({ sql: "DELETE FROM matches WHERE id = ?", args: [matchId] });
+      await tx.execute({
+        sql: "DELETE FROM points_ledger WHERE group_id = ?",
+        args: [group.id],
+      });
+
+      const [playerRows, matchRows] = await Promise.all([
+        queryAll(tx, "SELECT * FROM players WHERE group_id = ?", [group.id]),
+        queryAll(tx, "SELECT * FROM matches WHERE group_id = ?", [group.id]),
+      ]);
+      const players = playerRows.map(mapPlayer);
+      const matches = matchRows.map(mapMatch);
+      const rebuilt = recomputeAllMatchRewards({ group, matches, players });
+
+      for (const item of rebuilt.ledgerItems) {
+        await tx.execute({
+          sql: `INSERT INTO points_ledger (
+            id, group_id, player_id, match_id, ledger_date, reason, points, description, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            newId("led"),
+            item.group_id,
+            item.player_id,
+            item.match_id,
+            item.ledger_date,
+            item.reason,
+            item.points,
+            item.description,
+            item.created_at,
+          ],
+        });
+      }
+
+      for (const mu of rebuilt.matchRatingUpdates) {
+        await tx.execute({
+          sql: "UPDATE matches SET rating_changes = ? WHERE id = ?",
+          args: [JSON.stringify(mu.ratingChanges), mu.matchId],
+        });
+      }
+
+      for (const p of rebuilt.players) {
+        await tx.execute({
+          sql: "UPDATE players SET singles_rating = ?, doubles_rating = ? WHERE id = ?",
+          args: [p.singles_rating, p.doubles_rating, p.id],
+        });
+        await tx.execute({
+          sql: "UPDATE standalone_players SET singles_rating = ?, doubles_rating = ? WHERE id = ?",
+          args: [p.singles_rating, p.doubles_rating, p.id],
+        });
+      }
+
+      await tx.commit();
+    } catch (err) {
+      await tx.rollback();
+      throw err;
+    } finally {
+      tx.close();
+    }
+    return { deleted: true };
+  },
+
   async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB, autoNext }) {
     const db = await getDb();
     const group = await resolveLibsqlGroup(groupId, null);
@@ -888,14 +983,7 @@ export const libsqlStore: BadmintonStore = {
 
     const match = mapMatch(row);
     if (action === "delete") {
-      if (match.status === "completed") {
-        throw new StoreException(
-          400,
-          "Completed matches are locked in the rating history."
-        );
-      }
-      await db.execute({ sql: "DELETE FROM matches WHERE id = ?", args: [match.id] });
-      return { deleted: true };
+      return this.deleteMatch(group.id, match.id);
     }
 
     if (action === "start") {

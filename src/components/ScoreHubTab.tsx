@@ -99,7 +99,7 @@ export function ScoreHubTab({ state, onRefresh, onOpenAuth, notify }: Props) {
               >
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] uppercase tracking-wide text-slate-500">
-                    Doubles
+                    {m.mode === "singles" ? "Singles" : "Doubles"} · {m.score_a}-{m.score_b}
                   </span>
                   <span
                     className={`text-[10px] font-bold uppercase tracking-wide ${

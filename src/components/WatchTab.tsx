@@ -128,10 +128,12 @@ export function WatchTab({
   );
 
   const [teamMode, setTeamMode] = useState<WatchTeamMode>(initialTeamMode);
+  const [matchMode, setMatchMode] = useState<"doubles" | "singles">("doubles");
   const [liveOpen, setLiveOpen] = useState(Boolean(autoOpenLive && activeLive));
   const [dismissedAutoOpen, setDismissedAutoOpen] = useState(false);
   const [redIds, setRedIds] = useState<string[]>([]);
   const [blueIds, setBlueIds] = useState<string[]>([]);
+  const teamSize = matchMode === "singles" ? 1 : 2;
   const [targetPoints, setTargetPoints] = useState<number>(21);
   const [optimisticScores, setOptimisticScores] = useState<{
     matchId: string;
@@ -187,27 +189,34 @@ export function WatchTab({
     prevLiveIdRef.current = currId;
   }, [activeLive?.id, matches]);
 
-  const toggle = useCallback((id: string, side: "red" | "blue") => {
-    if (side === "red") {
-      setRedIds((prev) => {
+  const toggle = useCallback(
+    (id: string, side: "red" | "blue") => {
+      if (side === "red") {
+        setRedIds((prev) => {
+          if (prev.includes(id)) return prev.filter((x) => x !== id);
+          if (prev.length >= teamSize) return prev;
+          setBlueIds((b) => b.filter((x) => x !== id));
+          return [...prev, id];
+        });
+        return;
+      }
+      setBlueIds((prev) => {
         if (prev.includes(id)) return prev.filter((x) => x !== id);
-        if (prev.length >= 2) return prev;
-        setBlueIds((b) => b.filter((x) => x !== id));
+        if (prev.length >= teamSize) return prev;
+        setRedIds((r) => r.filter((x) => x !== id));
         return [...prev, id];
       });
-      return;
-    }
-    setBlueIds((prev) => {
-      if (prev.includes(id)) return prev.filter((x) => x !== id);
-      if (prev.length >= 2) return prev;
-      setRedIds((r) => r.filter((x) => x !== id));
-      return [...prev, id];
-    });
-  }, []);
+    },
+    [teamSize]
+  );
 
   async function startSyncedMatch() {
-    if (redIds.length !== 2 || blueIds.length !== 2) {
-      notify("Pick 2 Red and 2 Blue players.");
+    if (redIds.length !== teamSize || blueIds.length !== teamSize) {
+      notify(
+        matchMode === "singles"
+          ? "Pick 1 Red and 1 Blue player."
+          : "Pick 2 Red and 2 Blue players."
+      );
       return;
     }
     setSaving(true);
@@ -683,9 +692,39 @@ export function WatchTab({
           </div>
         </div>
 
+        <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-950 border border-slate-800 p-1 text-xs font-bold">
+          {(
+            [
+              { id: "doubles", label: "👥 Doubles (2v2)" },
+              { id: "singles", label: "🏸 Singles (1v1)" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => {
+                setMatchMode(opt.id);
+                if (opt.id === "singles") {
+                  setRedIds((prev) => prev.slice(0, 1));
+                  setBlueIds((prev) => prev.slice(0, 1));
+                }
+              }}
+              className={`py-2 rounded-xl transition ${
+                matchMode === opt.id
+                  ? "bg-emerald-500 text-slate-950"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
         <div className="grid grid-cols-2 gap-2">
           <div className="rounded-2xl bg-rose-950/40 border border-rose-500/30 p-3 space-y-2">
-            <p className="text-xs font-bold text-rose-200">Red ({redIds.length}/2)</p>
+            <p className="text-xs font-bold text-rose-200">
+              Red ({redIds.length}/{teamSize})
+            </p>
             {players.map((p) => (
               <button
                 key={p.id}
@@ -702,7 +741,9 @@ export function WatchTab({
             ))}
           </div>
           <div className="rounded-2xl bg-sky-950/40 border border-sky-500/30 p-3 space-y-2">
-            <p className="text-xs font-bold text-sky-200">Blue ({blueIds.length}/2)</p>
+            <p className="text-xs font-bold text-sky-200">
+              Blue ({blueIds.length}/{teamSize})
+            </p>
             {players.map((p) => (
               <button
                 key={p.id}

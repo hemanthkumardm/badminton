@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CalendarDays, Flame, Settings2, Trophy } from "lucide-react";
+import { CalendarDays, Flame, Settings2, Trash2, Trophy } from "lucide-react";
 import { shiftIsoDate } from "@/lib/date";
 import type { DashboardState, Player } from "@/lib/types";
 
@@ -40,12 +40,14 @@ function PlayerChip({
 export function RanksTab({ state, onRefresh, notify }: Props) {
   const { group, players, leaderboard, matches, todayDate } = state;
   const [selectedDate, setSelectedDate] = useState(todayDate);
+  const [matchMode, setMatchMode] = useState<"doubles" | "singles">("doubles");
   const [teamA, setTeamA] = useState<string[]>([]);
   const [teamB, setTeamB] = useState<string[]>([]);
   const [winner, setWinner] = useState<"A" | "B" | null>(null);
   const [scoreAInput, setScoreAInput] = useState("");
   const [scoreBInput, setScoreBInput] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [showPoints, setShowPoints] = useState(false);
   const [winPts, setWinPts] = useState(group.win_points);
   const [closePts, setClosePts] = useState(group.close_loss_points);
@@ -65,6 +67,16 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
     (m) => m.match_date === selectedDate && m.status === "completed"
   );
 
+  const teamSize = matchMode === "singles" ? 1 : 2;
+
+  function switchMatchMode(nextMode: "doubles" | "singles") {
+    setMatchMode(nextMode);
+    if (nextMode === "singles") {
+      setTeamA((prev) => prev.slice(0, 1));
+      setTeamB((prev) => prev.slice(0, 1));
+    }
+  }
+
   function teamOf(id: string): "A" | "B" | null {
     if (teamA.includes(id)) return "A";
     if (teamB.includes(id)) return "B";
@@ -83,19 +95,23 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
       if (winner === "B") setWinner(null);
       return;
     }
-    if (teamA.length < 2) {
+    if (teamA.length < teamSize) {
       setTeamA((prev) => [...prev, id]);
       return;
     }
-    if (teamB.length < 2) {
+    if (teamB.length < teamSize) {
       setTeamB((prev) => [...prev, id]);
     }
   }
 
   async function saveResult(e: React.FormEvent) {
     e.preventDefault();
-    if (teamA.length !== 2 || teamB.length !== 2) {
-      notify("Pick 2 Red and 2 Blue players.");
+    if (teamA.length !== teamSize || teamB.length !== teamSize) {
+      notify(
+        matchMode === "singles"
+          ? "Pick 1 Red and 1 Blue player for Singles."
+          : "Pick 2 Red and 2 Blue players for Doubles."
+      );
       return;
     }
     const hasCustomScores = scoreAInput.trim() !== "" || scoreBInput.trim() !== "";
@@ -177,6 +193,24 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
     }
   }
 
+  async function handleDeleteMatch(matchId: string) {
+    setDeletingId(matchId);
+    try {
+      const res = await fetch(`/api/matches?id=${encodeURIComponent(matchId)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || "Could not delete match.");
+        return;
+      }
+      await onRefresh();
+      notify("Match deleted & ranks updated.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   function names(ids: string[]) {
     return ids
       .map((id) => {
@@ -195,7 +229,9 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
               <Trophy className="w-4 h-4 text-amber-400" />
               Ranks
             </h2>
-            <p className="text-[11px] text-slate-400">Doubles only · wins update ranks</p>
+            <p className="text-[11px] text-slate-400">
+              Singles &amp; Doubles · all wins rank on the same chart
+            </p>
           </div>
           <button
             type="button"
@@ -288,9 +324,13 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
                     )}
                   </div>
                   <p className="text-[11px] text-slate-400">
-                    {entry.doublesWins}W · {entry.doublesLosses}L · Rating{" "}
+                    {entry.wins}W · {entry.losses}L · D{" "}
                     <span className="text-emerald-300 font-semibold font-mono">
                       {entry.player.doubles_rating.toFixed(2)}
+                    </span>{" "}
+                    · S{" "}
+                    <span className="text-sky-300 font-semibold font-mono">
+                      {entry.player.singles_rating.toFixed(2)}
                     </span>
                   </p>
                 </div>
@@ -321,7 +361,8 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
               Log Match Result
             </h3>
             <p className="text-[11px] text-slate-400">
-              Pick date, 2 Red + 2 Blue players, then choose who won.
+              Pick date, {matchMode === "singles" ? "1 Red + 1 Blue" : "2 Red + 2 Blue"} player
+              {matchMode === "singles" ? "" : "s"}, then choose who won.
             </p>
           </div>
           {selectedDate !== todayDate && (
@@ -360,6 +401,28 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
           />
         </div>
 
+        <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-950 border border-slate-800 p-1 text-xs font-bold">
+          {(
+            [
+              { id: "doubles", label: "👥 Doubles (2v2)" },
+              { id: "singles", label: "🏸 Singles (1v1)" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => switchMatchMode(opt.id)}
+              className={`py-2 rounded-xl transition ${
+                matchMode === opt.id
+                  ? "bg-emerald-500 text-slate-950"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
         <form onSubmit={saveResult} className="space-y-3">
           <div className="flex flex-wrap gap-1.5">
             {players.map((p) => {
@@ -379,13 +442,17 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
             <div className="rounded-2xl bg-rose-950/40 border border-rose-500/30 p-3 space-y-1.5">
               <div className="font-bold text-rose-200">Red</div>
               <div className="text-slate-300 min-h-8">
-                {teamA.length ? names(teamA) : "Tap 2 players"}
+                {teamA.length
+                  ? names(teamA)
+                  : `Tap ${teamSize} player${teamSize === 1 ? "" : "s"}`}
               </div>
             </div>
             <div className="rounded-2xl bg-sky-950/40 border border-sky-500/30 p-3 space-y-1.5">
               <div className="font-bold text-sky-200">Blue</div>
               <div className="text-slate-300 min-h-8">
-                {teamB.length ? names(teamB) : "Tap 2 players"}
+                {teamB.length
+                  ? names(teamB)
+                  : `Tap ${teamSize} player${teamSize === 1 ? "" : "s"}`}
               </div>
             </div>
           </div>
@@ -427,7 +494,7 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
             <button
               type="button"
               onClick={() => setWinner("A")}
-              disabled={teamA.length !== 2}
+              disabled={teamA.length !== teamSize}
               className={`py-2.5 rounded-2xl text-xs font-extrabold border disabled:opacity-40 ${
                 winner === "A"
                   ? "bg-rose-500 border-rose-300 text-white"
@@ -439,7 +506,7 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
             <button
               type="button"
               onClick={() => setWinner("B")}
-              disabled={teamB.length !== 2}
+              disabled={teamB.length !== teamSize}
               className={`py-2.5 rounded-2xl text-xs font-extrabold border disabled:opacity-40 ${
                 winner === "B"
                   ? "bg-sky-500 border-sky-300 text-white"
@@ -483,7 +550,12 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
                 key={m.id}
                 className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs flex items-center justify-between gap-2"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                  {m.mode === "singles" && (
+                    <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                      1v1
+                    </span>
+                  )}
                   <span className={redWon ? "text-rose-200 font-semibold" : "text-slate-400"}>
                     {names(m.team_a_ids)}
                   </span>
@@ -492,9 +564,20 @@ export function RanksTab({ state, onRefresh, notify }: Props) {
                     {names(m.team_b_ids)}
                   </span>
                 </div>
-                <span className="text-[10px] font-bold uppercase tracking-wide text-lime-300 shrink-0 font-mono">
-                  {m.score_a}-{m.score_b} · {redWon ? "Red" : "Blue"}
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-lime-300 font-mono">
+                    {m.score_a}-{m.score_b} · {redWon ? "Red" : "Blue"}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={deletingId === m.id}
+                    onClick={() => void handleDeleteMatch(m.id)}
+                    title="Delete logged match"
+                    className="p-1 text-slate-500 hover:text-rose-400 disabled:opacity-40"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             );
           })}

@@ -180,3 +180,76 @@ export function computeMatchRewards(params: {
 
   return { ledgerItems, ratingChanges };
 }
+
+/**
+ * Replays all remaining completed matches chronologically from 0.00 ratings
+ * so deleting a match reverses its points, attendance, and rating shifts accurately.
+ */
+export function recomputeAllMatchRewards(params: {
+  group: Group;
+  matches: Match[];
+  players: Player[];
+}): {
+  players: Player[];
+  matchRatingUpdates: { matchId: string; ratingChanges: MatchRatingChange[] }[];
+  ledgerItems: Omit<LedgerEntry, "id">[];
+  attendancePairs: { date: string; playerId: string }[];
+} {
+  const { group, matches, players } = params;
+  const clonedPlayers = players.map((p) => ({
+    ...p,
+    singles_rating: 0,
+    doubles_rating: 0,
+  }));
+  const playersMap = new Map(clonedPlayers.map((p) => [p.id, p]));
+
+  const completed = [...matches]
+    .filter((m) => m.status === "completed" && m.winner)
+    .sort((a, b) =>
+      (a.completed_at || a.created_at).localeCompare(b.completed_at || b.created_at)
+    );
+
+  const attendedByDate = new Map<string, Set<string>>();
+  const matchRatingUpdates: { matchId: string; ratingChanges: MatchRatingChange[] }[] = [];
+  const ledgerItems: Omit<LedgerEntry, "id">[] = [];
+  const attendancePairs: { date: string; playerId: string }[] = [];
+
+  for (const m of completed) {
+    const attended = attendedByDate.get(m.match_date) ?? new Set<string>();
+    const rewards = computeMatchRewards({
+      group,
+      match: m,
+      playersMap,
+      attendedTodayIds: attended,
+      nowIso: m.completed_at || m.created_at,
+    });
+
+    for (const item of rewards.ledgerItems) {
+      ledgerItems.push(item);
+      if (item.reason === "attendance" && !attended.has(item.player_id)) {
+        attended.add(item.player_id);
+        attendancePairs.push({ date: m.match_date, playerId: item.player_id });
+      }
+    }
+    attendedByDate.set(m.match_date, attended);
+
+    for (const rc of rewards.ratingChanges) {
+      const target = playersMap.get(rc.playerId);
+      if (!target) continue;
+      if (rc.mode === "singles") target.singles_rating = rc.after;
+      else target.doubles_rating = rc.after;
+    }
+
+    matchRatingUpdates.push({
+      matchId: m.id,
+      ratingChanges: rewards.ratingChanges,
+    });
+  }
+
+  return {
+    players: clonedPlayers,
+    matchRatingUpdates,
+    ledgerItems,
+    attendancePairs,
+  };
+}

@@ -9,7 +9,7 @@ import { DEFAULT_VENUE_OPTIONS, generateSixCharCode, getTodayDate, hashPin, mapG
 import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
 import { generateNextMatches } from "./rotation";
-import { checkMatchWinner, computeMatchRewards } from "./rules";
+import { checkMatchWinner, computeMatchRewards, recomputeAllMatchRewards } from "./rules";
 import { StoreException, type BadmintonStore } from "./store-types";
 import type {
   Expense,
@@ -1073,8 +1073,13 @@ export const firestoreStore: BadmintonStore = {
     const db = await getDb();
     const group = await this.resolveGroup(groupId, null);
     if (!group) throw new StoreException(404, "Club / group not found");
-    if (teamAIds.length !== 2 || teamBIds.length !== 2) {
-      throw new StoreException(400, "Doubles only: pick 2 players on each side.");
+    const isSingles = teamAIds.length === 1 && teamBIds.length === 1;
+    const isDoubles = teamAIds.length === 2 && teamBIds.length === 2;
+    if (!isSingles && !isDoubles) {
+      throw new StoreException(
+        400,
+        "Pick 1 player each for Singles or 2 players each for Doubles."
+      );
     }
 
     const id = newId("m");
@@ -1090,7 +1095,7 @@ export const firestoreStore: BadmintonStore = {
       group_id: group.id,
       match_date: date,
       court_number: Math.max(1, Math.min(12, courtNumber)),
-      mode: "doubles",
+      mode: isSingles ? "singles" : "doubles",
       format_label: "Manual",
       target_points: pts,
       win_by_two: winByTwo,
@@ -1127,9 +1132,17 @@ export const firestoreStore: BadmintonStore = {
     if (scoreA === scoreB) {
       throw new StoreException(400, "Enter a winner — scores cannot be tied.");
     }
+    const isSingles = teamAIds.length === 1 && teamBIds.length === 1;
+    const isDoubles = teamAIds.length === 2 && teamBIds.length === 2;
+    if (!isSingles && !isDoubles) {
+      throw new StoreException(
+        400,
+        "Pick 1 player each for Singles or 2 players each for Doubles."
+      );
+    }
     const unique = new Set([...teamAIds, ...teamBIds]);
-    if (unique.size !== 4) {
-      throw new StoreException(400, "Pick four different players for doubles.");
+    if (unique.size !== teamAIds.length + teamBIds.length) {
+      throw new StoreException(400, "Players on Red and Blue must all be different.");
     }
     const target = Math.max(Number(scoreA), Number(scoreB), 1);
     const match = await this.createManualMatch({
@@ -1152,22 +1165,112 @@ export const firestoreStore: BadmintonStore = {
     return result.match;
   },
 
+  async deleteMatch(groupId, matchId) {
+    const db = await getDb();
+    const groupRef = db.collection("groups").doc(groupId);
+    const matchRef = groupRef.collection("matches").doc(matchId);
+    const matchSnap = await matchRef.get();
+    if (!matchSnap.exists) throw new StoreException(404, "Match not found");
+
+    const wasCompleted = matchSnap.data()!.status === "completed";
+    await matchRef.delete();
+
+    if (!wasCompleted) {
+      return { deleted: true };
+    }
+
+    const [groupSnap, playersSnap, matchesSnap, ledgerSnap, attendanceSnap] =
+      await Promise.all([
+        groupRef.get(),
+        groupRef.collection("players").get(),
+        groupRef.collection("matches").get(),
+        groupRef.collection("points_ledger").get(),
+        groupRef.collection("attendance").get(),
+      ]);
+
+    const group = groupSnap.exists ? docToGroup(groupSnap.data()!) : null;
+    if (!group) return { deleted: true };
+
+    const players = playersSnap.docs.map((d) => docToPlayer(d.data()));
+    const matches = matchesSnap.docs.map((d) => docToMatch(d.data()));
+    const rebuilt = recomputeAllMatchRewards({ group, matches, players });
+
+    const ops: Promise<unknown>[] = [];
+    for (const d of ledgerSnap.docs) ops.push(d.ref.delete());
+    for (const d of attendanceSnap.docs) ops.push(d.ref.delete());
+    await Promise.all(ops);
+
+    const writeOps: Promise<unknown>[] = [];
+    const newLedgerEntries: LedgerEntry[] = [];
+    for (const item of rebuilt.ledgerItems) {
+      const ledId = newId("led");
+      const entry: LedgerEntry = { id: ledId, ...item };
+      newLedgerEntries.push(entry);
+      writeOps.push(groupRef.collection("points_ledger").doc(ledId).set(entry));
+    }
+    for (const att of rebuilt.attendancePairs) {
+      writeOps.push(
+        groupRef
+          .collection("attendance")
+          .doc(`${att.date}_${att.playerId}`)
+          .set({ player_id: att.playerId, date: att.date })
+      );
+    }
+    for (const mu of rebuilt.matchRatingUpdates) {
+      writeOps.push(
+        groupRef
+          .collection("matches")
+          .doc(mu.matchId)
+          .update({ rating_changes: mu.ratingChanges })
+      );
+    }
+    for (const p of rebuilt.players) {
+      writeOps.push(
+        groupRef.collection("players").doc(p.id).update({
+          singles_rating: p.singles_rating,
+          doubles_rating: p.doubles_rating,
+        })
+      );
+      writeOps.push(
+        db.collection("standalone_players").doc(p.id).set(
+          {
+            singles_rating: p.singles_rating,
+            doubles_rating: p.doubles_rating,
+          },
+          { merge: true }
+        )
+      );
+    }
+    await Promise.all(writeOps);
+
+    const { leaderboard } = buildLeaderboardAndDuos({
+      players: rebuilt.players,
+      matches,
+      ledger: newLedgerEntries,
+      shuttleBringers: new Set(),
+    });
+    const statMap = new Map(leaderboard.map((s) => [s.player.id, s]));
+    await Promise.all(
+      rebuilt.players
+        .filter((p) => p.player_code)
+        .map((p) =>
+          upsertPlayerDirectoryFs(
+            db,
+            buildDirectoryEntry(p, group.name, matches, rebuilt.players, statMap.get(p.id))
+          )
+        )
+    );
+
+    return { deleted: true };
+  },
+
   async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB, autoNext }) {
     const db = await getDb();
     const groupRef = db.collection("groups").doc(groupId);
     const matchRef = groupRef.collection("matches").doc(matchId);
 
     if (action === "delete") {
-      const snap = await matchRef.get();
-      if (!snap.exists) throw new StoreException(404, "Match not found");
-      if (snap.data()!.status === "completed") {
-        throw new StoreException(
-          400,
-          "Completed matches are locked in the rating history."
-        );
-      }
-      await matchRef.delete();
-      return { deleted: true };
+      return this.deleteMatch(groupId, matchId);
     }
 
     if (action === "start") {

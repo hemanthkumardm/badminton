@@ -175,6 +175,8 @@ export interface BadmintonStore {
     autoNext?: boolean;
   }): Promise<{ deleted?: boolean; match?: Match; nextMatch?: Match }>;
 
+  deleteMatch(groupId: string, matchId: string): Promise<{ deleted: true }>;
+
   createExpense(input: {
     groupId: string;
     title: string;

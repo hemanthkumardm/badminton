@@ -41,9 +41,12 @@ export async function POST(request: NextRequest) {
       const teamBIds: string[] = Array.isArray(body.teamBIds)
         ? body.teamBIds.map(String)
         : [];
-      if (teamAIds.length !== 2 || teamBIds.length !== 2) {
+      const validSizes =
+        (teamAIds.length === 1 && teamBIds.length === 1) ||
+        (teamAIds.length === 2 && teamBIds.length === 2);
+      if (!validSizes) {
         return Response.json(
-          { error: "Doubles only: pick 2 players on each side." },
+          { error: "Pick 1 player each for Singles or 2 players each for Doubles." },
           { status: 400 }
         );
       }
@@ -72,9 +75,12 @@ export async function POST(request: NextRequest) {
         ? body.teamBIds.map(String)
         : [];
 
-      if (teamAIds.length !== 2 || teamBIds.length !== 2) {
+      const validSizes =
+        (teamAIds.length === 1 && teamBIds.length === 1) ||
+        (teamAIds.length === 2 && teamBIds.length === 2);
+      if (!validSizes) {
         return Response.json(
-          { error: "Doubles only: pick 2 players on each side." },
+          { error: "Pick 1 player each for Singles or 2 players each for Doubles." },
           { status: 400 }
         );
       }
@@ -99,6 +105,21 @@ export async function POST(request: NextRequest) {
     }
 
     return Response.json({ error: "Unsupported action" }, { status: 400 });
+  } catch (err) {
+    return handleStoreError(err);
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const id = request.nextUrl.searchParams.get("id");
+    if (!id) {
+      return Response.json({ error: "Match ID required" }, { status: 400 });
+    }
+    const store = getStore();
+    const group = await store.ensureStaticGroup();
+    const result = await store.deleteMatch(group.id, id);
+    return Response.json(result);
   } catch (err) {
     return handleStoreError(err);
   }
