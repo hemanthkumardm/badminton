@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { IndianRupee, Lock, Save, ShieldCheck, UserCog, X } from "lucide-react";
+import { Download, IndianRupee, Lock, Save, ShieldCheck, UserCog, X } from "lucide-react";
 import { computePeerBalances, countUnmarkedMutualSplits } from "@/lib/balances";
 import type { DashboardState } from "@/lib/types";
 
@@ -411,6 +411,15 @@ export function ProfilePanel({ state, hasLiveMatch, onClose, onOpenAuth, onRefre
               </section>
             </>
           )}
+
+          <a
+            href="/SmashFam-debug.apk"
+            download="SmashFam-debug.apk"
+            className="w-full py-2.5 px-4 rounded-2xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-extrabold text-emerald-300 flex items-center justify-center gap-2 transition"
+          >
+            <Download className="w-4 h-4" />
+            Download APK (Android Watch App)
+          </a>
         </div>
       </div>
     </div>
