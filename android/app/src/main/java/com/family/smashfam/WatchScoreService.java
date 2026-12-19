@@ -169,13 +169,33 @@ public class WatchScoreService extends Service {
         if (intent.hasExtra("playerId")) playerId = safeStr(intent.getStringExtra("playerId"));
         if (intent.hasExtra("playerName")) playerName = safeStr(intent.getStringExtra("playerName"));
         if (intent.hasExtra("fallbackRole")) fallbackRole = safeStr(intent.getStringExtra("fallbackRole"));
+        String passedMatchId = intent.hasExtra("matchId") ? safeStr(intent.getStringExtra("matchId")) : "";
+        if (!passedMatchId.isEmpty()) {
+            boolean isNewMatch = !passedMatchId.equals(currentMatchId);
+            currentMatchId = passedMatchId;
+            lastMatchId = passedMatchId;
+            if (isNewMatch) {
+                currentScoreA = intent.getIntExtra("scoreA", 0);
+                currentScoreB = intent.getIntExtra("scoreB", 0);
+                lastAnnouncedA = currentScoreA;
+                lastAnnouncedB = currentScoreB;
+            }
+            currentTargetPoints = intent.getIntExtra("targetPoints", currentTargetPoints);
+            currentWinByTwo = intent.getBooleanExtra("winByTwo", currentWinByTwo);
+            currentRole = fallbackRole.isEmpty() ? "all" : fallbackRole;
+            lastRoleShown = currentRole;
+        } else if (!fallbackRole.isEmpty() && currentMatchId.isEmpty()) {
+            currentRole = fallbackRole;
+        }
         if (intent.hasExtra("speakScores")) speakScores = intent.getBooleanExtra("speakScores", true);
         if (intent.hasExtra("notifyEveryPoint")) notifyEveryPoint = intent.getBooleanExtra("notifyEveryPoint", false);
 
         boolean wasUpdate = ACTION_UPDATE.equals(action);
         if (!wasUpdate) {
             lastError = "";
-            Notification notif = buildForegroundNotification("Syncing with court…", "Bluetooth Watch active");
+            String initTitle = !currentMatchId.isEmpty() ? (currentScoreA + " - " + currentScoreB) : ("Ready · " + roleTitle());
+            String initSub = !currentMatchId.isEmpty() ? roleTitle() : "Bluetooth Watch active";
+            Notification notif = buildForegroundNotification(initTitle, initSub);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_FG_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
             } else {
@@ -184,10 +204,13 @@ public class WatchScoreService extends Service {
             isRunning = true;
             startSilentAudioLoop();
             startPoller();
-            updateMediaMetadata("Ready · " + roleTitle(), "Connecting to match…");
+            updateMediaMetadata(initTitle, initSub);
         } else {
             lastError = "";
             forceUiRefresh = true;
+            if (!currentMatchId.isEmpty()) {
+                updateUiFromState(currentScoreA + " - " + currentScoreB, roleTitle());
+            }
             if (poller != null && !poller.isShutdown()) {
                 poller.execute(this::pollStateSafe);
             }
@@ -569,8 +592,8 @@ public class WatchScoreService extends Service {
             URL url = new URL(baseUrl + "/api/matches/" + matchId + "/score");
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
-            conn.setConnectTimeout(4000);
-            conn.setReadTimeout(4000);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
             conn.setUseCaches(false);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json");
@@ -673,14 +696,18 @@ public class WatchScoreService extends Service {
             URL url = new URL(baseUrl + "/api/state");
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(4000);
-            conn.setReadTimeout(4000);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
             conn.setUseCaches(false);
             String cookies = effectiveCookieHeader();
             if (!cookies.isEmpty()) {
                 conn.setRequestProperty("Cookie", cookies);
             }
-            if (conn.getResponseCode() != 200) return;
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                lastError = "State HTTP " + code;
+                return;
+            }
             StringBuilder sb = new StringBuilder();
             try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;

@@ -71,6 +71,11 @@ public class WatchBridgePlugin extends Plugin {
         intent.putExtra("playerId", call.getString("playerId", ""));
         intent.putExtra("playerName", call.getString("playerName", ""));
         intent.putExtra("fallbackRole", call.getString("fallbackRole", "all"));
+        intent.putExtra("matchId", call.getString("matchId", ""));
+        intent.putExtra("scoreA", call.getInt("scoreA", 0));
+        intent.putExtra("scoreB", call.getInt("scoreB", 0));
+        intent.putExtra("targetPoints", call.getInt("targetPoints", 21));
+        intent.putExtra("winByTwo", Boolean.TRUE.equals(call.getBoolean("winByTwo", false)));
         intent.putExtra("speakScores", Boolean.TRUE.equals(call.getBoolean("speakScores", true)));
         intent.putExtra("notifyEveryPoint", Boolean.TRUE.equals(call.getBoolean("notifyEveryPoint", false)));
 

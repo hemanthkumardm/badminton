@@ -79,14 +79,18 @@ export function BadmintonApp() {
     };
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
 
+    const isCapacitorNative = Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+    );
     const isStandalone =
+      isCapacitorNative ||
       window.matchMedia("(display-mode: standalone)").matches ||
       Boolean((window.navigator as unknown as { standalone?: boolean }).standalone);
     const isIos = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
     if (isIos && !isStandalone && !localStorage.getItem("smashfam_pwa_dismissed")) {
       setTimeout(() => setShowIosHint(true), 0);
     }
-    if (localStorage.getItem("smashfam_pwa_dismissed")) {
+    if (isStandalone || localStorage.getItem("smashfam_pwa_dismissed")) {
       setTimeout(() => setInstallDismissed(true), 0);
     }
 

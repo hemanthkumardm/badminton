@@ -15,6 +15,11 @@ interface NativeWatchBridgePlugin {
     playerId: string;
     playerName: string;
     fallbackRole: string;
+    matchId: string;
+    scoreA: number;
+    scoreB: number;
+    targetPoints: number;
+    winByTwo: boolean;
     speakScores: boolean;
     notifyEveryPoint: boolean;
   }) => Promise<{ running: boolean; role?: string }>;
@@ -24,6 +29,11 @@ interface NativeWatchBridgePlugin {
     playerId: string;
     playerName: string;
     fallbackRole: string;
+    matchId: string;
+    scoreA: number;
+    scoreB: number;
+    targetPoints: number;
+    winByTwo: boolean;
     speakScores: boolean;
     notifyEveryPoint: boolean;
   }) => Promise<{ running: boolean }>;
@@ -312,9 +322,13 @@ export function WatchTab({
     [activeLive, effectiveTeamMode, notify, onRefresh]
   );
 
+  const activeLiveId = activeLive?.id || "";
+  const activeLiveTarget = activeLive?.target_points ?? 21;
+  const activeLiveWinByTwo = activeLive?.win_by_two ?? false;
+
   useEffect(() => {
     const bridge = getNativeWatchBridge();
-    if (!bridge || !wristSyncOn) return;
+    if (!bridge || !wristSyncOn || !activeLiveId) return;
     void bridge
       .updateConfig({
         baseUrl: typeof window !== "undefined" ? window.location.origin : "",
@@ -322,11 +336,26 @@ export function WatchTab({
         playerId,
         playerName,
         fallbackRole: effectiveTeamMode,
+        matchId: activeLiveId,
+        scoreA: 0,
+        scoreB: 0,
+        targetPoints: activeLiveTarget,
+        winByTwo: activeLiveWinByTwo,
         speakScores,
         notifyEveryPoint,
       })
       .catch(() => {});
-  }, [effectiveTeamMode, notifyEveryPoint, playerId, playerName, speakScores, wristSyncOn]);
+  }, [
+    activeLiveId,
+    activeLiveTarget,
+    activeLiveWinByTwo,
+    effectiveTeamMode,
+    notifyEveryPoint,
+    playerId,
+    playerName,
+    speakScores,
+    wristSyncOn,
+  ]);
 
   const toggleWristSync = useCallback(async () => {
     const bridge = getNativeWatchBridge();
@@ -347,6 +376,11 @@ export function WatchTab({
         playerId,
         playerName,
         fallbackRole: effectiveTeamMode,
+        matchId: activeLive?.id || "",
+        scoreA: activeLive?.score_a ?? 0,
+        scoreB: activeLive?.score_b ?? 0,
+        targetPoints: activeLive?.target_points ?? targetPoints,
+        winByTwo: activeLive?.win_by_two ?? winByTwo,
         speakScores,
         notifyEveryPoint,
       });
@@ -374,6 +408,7 @@ export function WatchTab({
       notify("Tap again to allow Watch sync.");
     }
   }, [
+    activeLive,
     canStartWatchBridge,
     effectiveTeamMode,
     notify,
@@ -381,6 +416,8 @@ export function WatchTab({
     playerId,
     playerName,
     speakScores,
+    targetPoints,
+    winByTwo,
     wristSyncOn,
   ]);
 
@@ -707,9 +744,23 @@ export function WatchTab({
             </div>
           )}
 
-          {hasNativeBridge && wristSyncOn && nativeStatusText && !nativeError && (
-            <div className="text-[11px] font-mono text-emerald-300 px-1">
-              {nativeStatusText}
+          {hasNativeBridge ? (
+            <div className="text-[11px] font-mono text-emerald-300/90 px-1 flex items-center justify-between">
+              <span>APK Watch Bridge Ready ✓</span>
+              {wristSyncOn && nativeStatusText && !nativeError && (
+                <span>{nativeStatusText}</span>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-200 flex items-center justify-between gap-2">
+              <span>Browser shortcut mode — open the installed SmashClub APK app for Bluetooth Watch.</span>
+              <a
+                href="/SmashFam-debug.apk"
+                download="SmashFam-debug.apk"
+                className="shrink-0 px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-extrabold"
+              >
+                Get APK
+              </a>
             </div>
           )}
         </section>
