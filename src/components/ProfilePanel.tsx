@@ -1,23 +1,27 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { IndianRupee, Save, UserCog, X } from "lucide-react";
+import { IndianRupee, Lock, Save, ShieldCheck, UserCog, X } from "lucide-react";
 import { computePeerBalances, countUnmarkedMutualSplits } from "@/lib/balances";
 import type { DashboardState } from "@/lib/types";
 
 interface Props {
   state: DashboardState;
+  hasLiveMatch: boolean;
   onClose: () => void;
   onOpenAuth: () => void;
   onRefresh: () => Promise<void>;
   notify: (msg: string) => void;
 }
 
-export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: Props) {
+export function ProfilePanel({ state, hasLiveMatch, onClose, onOpenAuth, onRefresh, notify }: Props) {
   const { players, currentPlayer, leaderboard, expenses, settlements } = state;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [upiInput, setUpiInput] = useState(currentPlayer?.upi_id || "");
   const [savingUpi, setSavingUpi] = useState(false);
+  const [currentPinInput, setCurrentPinInput] = useState("");
+  const [newPinInput, setNewPinInput] = useState("");
+  const [savingPin, setSavingPin] = useState(false);
 
   const playerMap = useMemo(() => new Map(players.map((p) => [p.id, p])), [players]);
   const balances = useMemo(
@@ -122,6 +126,43 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
     }
   }
 
+  async function savePin(e: React.FormEvent) {
+    e.preventDefault();
+    if (!currentPlayer) return;
+    if (!/^\d{4}$/.test(newPinInput)) {
+      notify("Enter a 4-digit passcode.");
+      return;
+    }
+    if (currentPlayer.has_pin && !/^\d{4}$/.test(currentPinInput)) {
+      notify("Enter your current 4-digit passcode.");
+      return;
+    }
+    setSavingPin(true);
+    try {
+      const res = await fetch("/api/players/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "set_pin",
+          playerId: currentPlayer.id,
+          currentPin: currentPlayer.has_pin ? currentPinInput : undefined,
+          newPin: newPinInput,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || "Could not update passcode.");
+        return;
+      }
+      setCurrentPinInput("");
+      setNewPinInput("");
+      await onRefresh();
+      notify(currentPlayer.has_pin ? "Passcode updated!" : "4-digit passcode set!");
+    } finally {
+      setSavingPin(false);
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4">
       <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-slate-900 border border-slate-700/80 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
@@ -180,12 +221,73 @@ export function ProfilePanel({ state, onClose, onOpenAuth, onRefresh, notify }: 
                 </div>
                 <button
                   type="button"
+                  disabled={hasLiveMatch}
                   onClick={onOpenAuth}
-                  className="w-full py-2 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 flex items-center justify-center gap-1.5"
+                  className="w-full py-2 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
-                  <UserCog className="w-3.5 h-3.5" />
-                  Switch or add player
+                  {hasLiveMatch ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5 text-amber-300" />
+                      Locked during live match
+                    </>
+                  ) : (
+                    <>
+                      <UserCog className="w-3.5 h-3.5" />
+                      Switch or add player
+                    </>
+                  )}
                 </button>
+              </section>
+
+              <section className="rounded-2xl bg-slate-950 border border-slate-800 p-3.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
+                    Passcode (4-Digit PIN)
+                  </p>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
+                      currentPlayer.has_pin
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "bg-amber-500/15 text-amber-300"
+                    }`}
+                  >
+                    {currentPlayer.has_pin ? "Protected" : "No PIN yet"}
+                  </span>
+                </div>
+                <form onSubmit={savePin} className="flex gap-1.5">
+                  {currentPlayer.has_pin && (
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={currentPinInput}
+                      onChange={(e) => setCurrentPinInput(e.target.value.replace(/\D/g, ""))}
+                      placeholder="Old PIN"
+                      className="w-24 rounded-xl bg-slate-900 border border-slate-800 px-2.5 py-1.5 text-xs text-center font-mono text-white placeholder:text-slate-500"
+                    />
+                  )}
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={newPinInput}
+                    onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, ""))}
+                    placeholder={currentPlayer.has_pin ? "New 4-digit" : "Set 4-digit PIN"}
+                    className="flex-1 rounded-xl bg-slate-900 border border-slate-800 px-2.5 py-1.5 text-xs text-center font-mono text-white placeholder:text-slate-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      savingPin ||
+                      newPinInput.length !== 4 ||
+                      (currentPlayer.has_pin && currentPinInput.length !== 4)
+                    }
+                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-amber-300 disabled:opacity-50"
+                  >
+                    {savingPin ? "…" : currentPlayer.has_pin ? "Change" : "Set PIN"}
+                  </button>
+                </form>
               </section>
 
               <section className="rounded-2xl bg-slate-950 border border-slate-800 p-3.5 space-y-2.5">

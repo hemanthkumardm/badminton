@@ -1,4 +1,6 @@
+import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
+import { PLAYER_COOKIE } from "@/lib/state";
 import { getStore, handleStoreError } from "@/lib/store";
 
 export async function POST(
@@ -8,6 +10,8 @@ export async function POST(
   try {
     const { id } = await params;
     const body = await request.json();
+    const cookieStore = await cookies();
+    const cookiePlayerId = cookieStore.get(PLAYER_COOKIE)?.value;
     const store = getStore();
     const group = await store.ensureStaticGroup();
 
@@ -22,11 +26,14 @@ export async function POST(
         | "undo"
         | "set_final"
         | "finish_now"
+        | "reset"
         | "start"
         | "delete",
       scoreA: body.scoreA !== undefined ? Number(body.scoreA) : undefined,
       scoreB: body.scoreB !== undefined ? Number(body.scoreB) : undefined,
       autoNext: Boolean(body.autoNext),
+      actorPlayerId: cookiePlayerId || (body.playerId ? String(body.playerId) : undefined),
+      sharedMode: Boolean(body.sharedMode),
     });
 
     return Response.json(result);

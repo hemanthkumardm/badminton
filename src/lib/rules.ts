@@ -253,3 +253,27 @@ export function recomputeAllMatchRewards(params: {
     attendancePairs,
   };
 }
+
+/**
+ * Returns an error message if a logged-in match player tries to modify the opposing team's score.
+ */
+export function getScoreTeamLockError(
+  match: Match,
+  action: string,
+  actorPlayerId?: string,
+  sharedMode = false
+): string | null {
+  if (sharedMode || !actorPlayerId) return null;
+  if (action !== "point_a" && action !== "point_b" && action !== "sub_a" && action !== "sub_b") {
+    return null;
+  }
+  const onRed = match.team_a_ids.includes(actorPlayerId);
+  const onBlue = match.team_b_ids.includes(actorPlayerId);
+  if (onRed && !onBlue && (action === "point_b" || action === "sub_b")) {
+    return "Red team watch can only update Red points.";
+  }
+  if (onBlue && !onRed && (action === "point_a" || action === "sub_a")) {
+    return "Blue team watch can only update Blue points.";
+  }
+  return null;
+}

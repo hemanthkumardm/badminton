@@ -23,7 +23,9 @@ export async function GET() {
       return Response.json({ error: "Could not load group." }, { status: 500 });
     }
 
-    return Response.json(state);
+    return Response.json(state, {
+      headers: { "Cache-Control": "no-store, max-age=0" },
+    });
   } catch (err) {
     return handleStoreError(err);
   }

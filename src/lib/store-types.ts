@@ -77,6 +77,15 @@ export interface BadmintonStore {
     pin?: string;
   }): Promise<Player>;
 
+  setPlayerPin(input: {
+    groupId: string;
+    playerId: string;
+    currentPin?: string;
+    newPin: string;
+  }): Promise<Player>;
+
+  hasLiveMatch(groupId: string): Promise<boolean>;
+
   createPlayer(input: {
     groupId: string;
     name: string;
@@ -168,11 +177,14 @@ export interface BadmintonStore {
       | "undo"
       | "set_final"
       | "finish_now"
+      | "reset"
       | "start"
       | "delete";
     scoreA?: number;
     scoreB?: number;
     autoNext?: boolean;
+    actorPlayerId?: string;
+    sharedMode?: boolean;
   }): Promise<{ deleted?: boolean; match?: Match; nextMatch?: Match }>;
 
   deleteMatch(groupId: string, matchId: string): Promise<{ deleted: true }>;

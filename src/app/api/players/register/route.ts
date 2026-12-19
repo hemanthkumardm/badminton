@@ -13,14 +13,39 @@ export async function POST(request: NextRequest) {
     const action = String(body.action || "create");
 
     if (action === "claim" || action === "switch") {
+      const targetPlayerId = String(body.playerId || "");
+      const activePlayerId = cookieStore.get(PLAYER_COOKIE)?.value;
+      if (activePlayerId && activePlayerId !== targetPlayerId) {
+        const isLive = await store.hasLiveMatch(group.id);
+        if (isLive) {
+          return Response.json(
+            { error: "Match is live! Finish the current game before switching profiles." },
+            { status: 409 }
+          );
+        }
+      }
       const player = await store.claimOrSwitchPlayer({
         groupId: group.id,
-        playerId: String(body.playerId || ""),
+        playerId: targetPlayerId,
         action,
         pin: body.pin ? String(body.pin) : undefined,
       });
       cookieStore.set(GROUP_COOKIE, group.id, { path: "/", maxAge: 60 * 60 * 24 * 365 });
       cookieStore.set(PLAYER_COOKIE, player.id, { path: "/", maxAge: 60 * 60 * 24 * 365 });
+      return Response.json({ player });
+    }
+
+    if (action === "set_pin") {
+      const targetPlayerId = String(body.playerId || cookieStore.get(PLAYER_COOKIE)?.value || "");
+      if (!targetPlayerId) {
+        return Response.json({ error: "Sign in first to set a passcode." }, { status: 400 });
+      }
+      const player = await store.setPlayerPin({
+        groupId: group.id,
+        playerId: targetPlayerId,
+        currentPin: body.currentPin ? String(body.currentPin) : undefined,
+        newPin: String(body.newPin || ""),
+      });
       return Response.json({ player });
     }
 

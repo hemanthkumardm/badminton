@@ -23,7 +23,7 @@ import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
 import { computeAutoTieUpdates, computeUpdatedPaymentState } from "./balances";
 import { generateNextMatches } from "./rotation";
-import { checkMatchWinner, computeMatchRewards, recomputeAllMatchRewards } from "./rules";
+import { checkMatchWinner, computeMatchRewards, getScoreTeamLockError, recomputeAllMatchRewards } from "./rules";
 import { getDashboardState as getLibsqlDashboardState, resolveGroup as resolveLibsqlGroup } from "./state";
 import { StoreException, type BadmintonStore } from "./store-types";
 import type {
@@ -423,6 +423,43 @@ export const libsqlStore: BadmintonStore = {
       playerId,
     ]);
     return mapPlayer(updated!);
+  },
+
+  async setPlayerPin({ groupId, playerId, currentPin, newPin }) {
+    const db = await getDb();
+    const row = await queryOne(
+      db,
+      "SELECT * FROM players WHERE id = ? AND group_id = ?",
+      [playerId, groupId]
+    );
+    if (!row) throw new StoreException(404, "Player not found");
+
+    const cleanNew = newPin.trim();
+    if (!/^\d{4}$/.test(cleanNew)) {
+      throw new StoreException(400, "Passcode must be exactly 4 digits.");
+    }
+    if (row.pin_hash) {
+      const provided = currentPin ? currentPin.trim() : "";
+      if (!provided || hashPin(provided) !== row.pin_hash) {
+        throw new StoreException(403, "Current 4-digit passcode is incorrect.");
+      }
+    }
+    await db.execute({
+      sql: "UPDATE players SET pin_hash = ?, claimed = 1 WHERE id = ? AND group_id = ?",
+      args: [hashPin(cleanNew), playerId, groupId],
+    });
+    const updated = await queryOne(db, "SELECT * FROM players WHERE id = ?", [playerId]);
+    return mapPlayer(updated!);
+  },
+
+  async hasLiveMatch(groupId) {
+    const db = await getDb();
+    const row = await queryOne(
+      db,
+      "SELECT id FROM matches WHERE group_id = ? AND status = 'live' LIMIT 1",
+      [groupId]
+    );
+    return Boolean(row);
   },
 
   async createPlayer({ groupId, name, avatar, skillTier, isGuest, pin }) {
@@ -969,7 +1006,7 @@ export const libsqlStore: BadmintonStore = {
     return { deleted: true };
   },
 
-  async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB, autoNext }) {
+  async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB, autoNext, actorPlayerId, sharedMode }) {
     const db = await getDb();
     const group = await resolveLibsqlGroup(groupId, null);
     if (!group) throw new StoreException(404, "Club / group not found");
@@ -1001,6 +1038,8 @@ export const libsqlStore: BadmintonStore = {
     if (match.status === "completed") {
       throw new StoreException(400, "Match is already completed.");
     }
+    const lockError = getScoreTeamLockError(match, action, actorPlayerId, Boolean(sharedMode));
+    if (lockError) throw new StoreException(403, lockError);
 
     let scoreA = match.score_a;
     let scoreB = match.score_b;
@@ -1024,6 +1063,10 @@ export const libsqlStore: BadmintonStore = {
       const last = history.pop();
       if (last === "A" && scoreA > 0) scoreA -= 1;
       if (last === "B" && scoreB > 0) scoreB -= 1;
+    } else if (action === "reset") {
+      scoreA = 0;
+      scoreB = 0;
+      history.length = 0;
     } else if (action === "set_final" || action === "finish_now") {
       scoreA = Math.max(0, Number(setA ?? scoreA));
       scoreB = Math.max(0, Number(setB ?? scoreB));

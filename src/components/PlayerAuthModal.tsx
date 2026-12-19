@@ -9,6 +9,7 @@ const AVATARS = ["⚡", "🔥", "🦁", "🌟", "🦊", "🐼", "🦋", "🦅", 
 interface Props {
   players: Player[];
   currentPlayer: Player | null;
+  hasLiveMatch?: boolean;
   canClose: boolean;
   onClose: () => void;
   onSuccess: () => Promise<void>;
@@ -17,6 +18,7 @@ interface Props {
 export function PlayerAuthModal({
   players,
   currentPlayer,
+  hasLiveMatch = false,
   canClose,
   onClose,
   onSuccess,
@@ -29,8 +31,10 @@ export function PlayerAuthModal({
   const [pin, setPin] = useState("");
   const [newName, setNewName] = useState("");
   const [newAvatar, setNewAvatar] = useState("⚡");
+  const [newPin, setNewPin] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const switchLocked = Boolean(hasLiveMatch && currentPlayer);
 
   async function handleClaim(player: Player, pinValue: string) {
     setLoading(true);
@@ -67,6 +71,10 @@ export function PlayerAuthModal({
       setError("Enter your name.");
       return;
     }
+    if (!/^\d{4}$/.test(newPin)) {
+      setError("Set a 4-digit passcode for your profile.");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -77,6 +85,7 @@ export function PlayerAuthModal({
           action: "create",
           name: clean,
           avatar: newAvatar,
+          pin: newPin,
         }),
       });
       const data = await res.json();
@@ -149,6 +158,11 @@ export function PlayerAuthModal({
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4">
+          {switchLocked && (
+            <div className="rounded-xl bg-amber-500/15 border border-amber-500/40 px-3.5 py-2.5 text-xs font-semibold text-amber-200">
+              🔒 Match is live — profile switching is locked until the game finishes.
+            </div>
+          )}
           {error && (
             <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-3.5 py-2.5 text-xs text-rose-200">
               {error}
@@ -166,7 +180,7 @@ export function PlayerAuthModal({
                 {regularPlayers.map((p) => (
                   <button
                     key={p.id}
-                    disabled={loading}
+                    disabled={loading || (switchLocked && currentPlayer?.id !== p.id)}
                     onClick={() => {
                       if (p.has_pin) {
                         setSelectedPlayer(p);
@@ -297,9 +311,28 @@ export function PlayerAuthModal({
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  4-Digit Passcode (PIN)
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  required
+                  maxLength={4}
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
+                  placeholder="••••"
+                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-4 py-2.5 text-center text-xl tracking-[0.5em] font-mono text-white focus:outline-none focus:border-emerald-400"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Protects your profile so others can&apos;t change or use it.
+                </p>
+              </div>
+
               <button
                 type="submit"
-                disabled={loading || !newName.trim()}
+                disabled={loading || !newName.trim() || newPin.length !== 4 || switchLocked}
                 className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition disabled:opacity-50"
               >
                 {loading ? "Adding..." : "Add player"}

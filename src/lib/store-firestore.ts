@@ -9,7 +9,7 @@ import { DEFAULT_VENUE_OPTIONS, generateSixCharCode, getTodayDate, hashPin, mapG
 import { buildFriendRecentMatches } from "./player-analytics";
 import { buildLeaderboardAndDuos } from "./points";
 import { generateNextMatches } from "./rotation";
-import { checkMatchWinner, computeMatchRewards, recomputeAllMatchRewards } from "./rules";
+import { checkMatchWinner, computeMatchRewards, getScoreTeamLockError, recomputeAllMatchRewards } from "./rules";
 import { StoreException, type BadmintonStore } from "./store-types";
 import type {
   Expense,
@@ -724,6 +724,43 @@ export const firestoreStore: BadmintonStore = {
     return docToPlayer(updated.data()!);
   },
 
+  async setPlayerPin({ groupId, playerId, currentPin, newPin }) {
+    const db = await getDb();
+    const ref = db
+      .collection("groups")
+      .doc(groupId)
+      .collection("players")
+      .doc(playerId);
+    const snap = await ref.get();
+    if (!snap.exists) throw new StoreException(404, "Player not found");
+
+    const data = snap.data()!;
+    const cleanNew = newPin.trim();
+    if (!/^\d{4}$/.test(cleanNew)) {
+      throw new StoreException(400, "Passcode must be exactly 4 digits.");
+    }
+    if (data.pin_hash) {
+      const provided = currentPin ? currentPin.trim() : "";
+      if (!provided || hashPin(provided) !== data.pin_hash) {
+        throw new StoreException(403, "Current 4-digit passcode is incorrect.");
+      }
+    }
+    await ref.update({ pin_hash: hashPin(cleanNew), claimed: true });
+    return docToPlayer((await ref.get()).data()!);
+  },
+
+  async hasLiveMatch(groupId) {
+    const db = await getDb();
+    const snap = await db
+      .collection("groups")
+      .doc(groupId)
+      .collection("matches")
+      .where("status", "==", "live")
+      .limit(1)
+      .get();
+    return !snap.empty;
+  },
+
   async createPlayer({ groupId, name, avatar, skillTier, isGuest, pin }) {
     const db = await getDb();
     const playersRef = db
@@ -1264,7 +1301,7 @@ export const firestoreStore: BadmintonStore = {
     return { deleted: true };
   },
 
-  async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB, autoNext }) {
+  async scoreMatch({ groupId, matchId, action, scoreA: setA, scoreB: setB, autoNext, actorPlayerId, sharedMode }) {
     const db = await getDb();
     const groupRef = db.collection("groups").doc(groupId);
     const matchRef = groupRef.collection("matches").doc(matchId);
@@ -1297,6 +1334,8 @@ export const firestoreStore: BadmintonStore = {
       if (match.status === "completed") {
         throw new StoreException(400, "Match is already completed.");
       }
+      const lockError = getScoreTeamLockError(match, action, actorPlayerId, Boolean(sharedMode));
+      if (lockError) throw new StoreException(403, lockError);
 
       let scoreA = match.score_a;
       let scoreB = match.score_b;
@@ -1320,6 +1359,10 @@ export const firestoreStore: BadmintonStore = {
         const last = history.pop();
         if (last === "A" && scoreA > 0) scoreA -= 1;
         if (last === "B" && scoreB > 0) scoreB -= 1;
+      } else if (action === "reset") {
+        scoreA = 0;
+        scoreB = 0;
+        history.length = 0;
       } else if (action === "set_final" || action === "finish_now") {
         scoreA = Math.max(0, Number(setA ?? scoreA));
         scoreB = Math.max(0, Number(setB ?? scoreB));

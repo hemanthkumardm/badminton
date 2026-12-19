@@ -1,13 +1,67 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bluetooth, Copy, Lock, QrCode, Radio, Trash2, Watch } from "lucide-react";
-import QRCode from "qrcode";
-import { getCapForTarget } from "@/lib/rules";
+import { Bluetooth, Radio, RotateCcw, Trash2, Watch } from "lucide-react";
 import { TeamSplitPicker } from "@/components/TeamSplitPicker";
-import type { DashboardState, Match, Player } from "@/lib/types";
+import type { DashboardState, Match } from "@/lib/types";
 
-export type WatchTeamMode = "all" | "red" | "blue";
+export type WatchTeamMode = "all" | "red" | "blue" | "view";
+export type WatchControlMode = "profile" | "shared";
+
+interface NativeWatchBridgePlugin {
+  startService: (opts: {
+    baseUrl: string;
+    cookieHeader: string;
+    playerId: string;
+    playerName: string;
+    fallbackRole: string;
+    speakScores: boolean;
+    notifyEveryPoint: boolean;
+  }) => Promise<{ running: boolean; role?: string }>;
+  updateConfig: (opts: {
+    baseUrl: string;
+    cookieHeader: string;
+    playerId: string;
+    playerName: string;
+    fallbackRole: string;
+    speakScores: boolean;
+    notifyEveryPoint: boolean;
+  }) => Promise<{ running: boolean }>;
+  stopService: () => Promise<{ running: boolean }>;
+  getStatus: () => Promise<{
+    running: boolean;
+    role?: string;
+    matchId?: string;
+    scoreA?: number;
+    scoreB?: number;
+    title?: string;
+    lastError?: string;
+  }>;
+}
+
+function getNativeWatchBridge(): NativeWatchBridgePlugin | null {
+  if (typeof window === "undefined") return null;
+  const cap = (
+    window as unknown as {
+      Capacitor?: {
+        Plugins?: { WatchBridge?: NativeWatchBridgePlugin };
+        nativePromise?: <T>(plugin: string, method: string, opts?: unknown) => Promise<T>;
+        isNativePlatform?: () => boolean;
+      };
+    }
+  ).Capacitor;
+  if (!cap) return null;
+  if (cap.Plugins?.WatchBridge) return cap.Plugins.WatchBridge;
+  if (cap.isNativePlatform?.() && typeof cap.nativePromise === "function") {
+    return {
+      startService: (opts) => cap.nativePromise!("WatchBridge", "startService", opts),
+      updateConfig: (opts) => cap.nativePromise!("WatchBridge", "updateConfig", opts),
+      stopService: () => cap.nativePromise!("WatchBridge", "stopService"),
+      getStatus: () => cap.nativePromise!("WatchBridge", "getStatus"),
+    };
+  }
+  return null;
+}
 
 interface Props {
   state: DashboardState;
@@ -19,7 +73,6 @@ interface Props {
 }
 
 function createSilentWavDataUrl(): string {
-  // 1-second silent 8kHz mono PCM WAV so Android/Bluetooth watches stay active in Media Controls
   const sampleRate = 8000;
   const numSamples = sampleRate;
   const buffer = new ArrayBuffer(44 + numSamples);
@@ -47,123 +100,103 @@ function createSilentWavDataUrl(): string {
   return `data:audio/wav;base64,${btoa(binary)}`;
 }
 
-function TeamHalf({
-  color,
-  label,
-  players,
-  score,
-  locked,
-  onPoint,
-}: {
-  color: "red" | "blue";
-  label: string;
-  players: Player[];
-  score: number;
-  locked?: boolean;
-  onPoint: (delta: 1 | -1) => void;
-}) {
-  const timer = useRef<number | null>(null);
-
-  const handleTap = () => {
-    if (locked) return;
-    if (timer.current) {
-      window.clearTimeout(timer.current);
-      timer.current = null;
-      onPoint(-1);
-      return;
-    }
-    timer.current = window.setTimeout(() => {
-      timer.current = null;
-      onPoint(1);
-    }, 260);
-  };
-
-  const isRed = color === "red";
-  return (
-    <button
-      type="button"
-      onClick={handleTap}
-      aria-disabled={locked}
-      className={`flex-1 min-h-0 flex flex-col items-center justify-center select-none transition ${
-        isRed
-          ? locked
-            ? "bg-rose-900/90 cursor-not-allowed"
-            : "bg-rose-600 active:bg-rose-500"
-          : locked
-            ? "bg-sky-900/90 cursor-not-allowed"
-            : "bg-sky-600 active:bg-sky-500"
-      }`}
-    >
-      <p className="text-white/85 text-xs font-bold uppercase tracking-[0.28em] mb-1 flex items-center gap-1.5">
-        {locked && <Lock className="w-3.5 h-3.5" />}
-        {label}
-      </p>
-      <p className="text-white/90 text-xs sm:text-sm font-semibold px-4 text-center leading-tight mb-2">
-        {players.length ? players.map((p) => p.name).join(" · ") : label}
-      </p>
-      <div
-        className="text-white font-black leading-none tabular-nums"
-        style={{ fontSize: "clamp(54px, 18vw, 130px)" }}
-      >
-        {score}
-      </div>
-      <p className="mt-3 text-white/75 text-[11px] font-semibold">
-        {locked ? `🔒 ${label} Watch only (view only)` : "Tap +1 · Double tap −1"}
-      </p>
-    </button>
-  );
-}
-
 export function WatchTab({
   state,
   onRefresh,
   notify,
-  autoOpenLive,
   initialTeamMode = "all",
   onExit,
 }: Props) {
-  const { players, matches, todayDate } = state;
+  const { players, matches, todayDate, currentPlayer } = state;
   const activeLive = useMemo(
     () => matches.find((m) => m.status === "live") || null,
     [matches]
   );
 
-  const [teamMode, setTeamMode] = useState<WatchTeamMode>(initialTeamMode);
+  const [watchControlMode, setWatchControlMode] = useState<WatchControlMode>("profile");
   const [matchMode, setMatchMode] = useState<"doubles" | "singles">("doubles");
-  const [liveOpen, setLiveOpen] = useState(Boolean(autoOpenLive && activeLive));
-  const [dismissedAutoOpen, setDismissedAutoOpen] = useState(false);
   const [redIds, setRedIds] = useState<string[]>([]);
   const [blueIds, setBlueIds] = useState<string[]>([]);
   const teamSize = matchMode === "singles" ? 1 : 2;
   const [targetPoints, setTargetPoints] = useState<number>(21);
-  const [optimisticScores, setOptimisticScores] = useState<{
-    matchId: string;
-    a: number;
-    b: number;
-  } | null>(null);
+  const [winByTwo, setWinByTwo] = useState<boolean>(false);
   const [saving, setSaving] = useState(false);
-  const [showQr, setShowQr] = useState(false);
-  const [qrTab, setQrTab] = useState<WatchTeamMode>("red");
-  const [qrUrl, setQrUrl] = useState<string | null>(null);
   const [wristSyncOn, setWristSyncOn] = useState(false);
+  const [hasNativeBridge, setHasNativeBridge] = useState(false);
+  const [nativeStatusText, setNativeStatusText] = useState("");
+  const [nativeError, setNativeError] = useState("");
+  const [speakScores, setSpeakScores] = useState(true);
+  const [notifyEveryPoint, setNotifyEveryPoint] = useState(false);
   const [gameTransitionMsg, setGameTransitionMsg] = useState<string | null>(null);
+
+  const playerId = currentPlayer?.id || "";
+  const playerName = currentPlayer?.name || "";
+
+  const assignedTeam: "red" | "blue" | null = useMemo(() => {
+    if (!activeLive || !currentPlayer) return null;
+    if (activeLive.team_a_ids.includes(currentPlayer.id)) return "red";
+    if (activeLive.team_b_ids.includes(currentPlayer.id)) return "blue";
+    return null;
+  }, [activeLive, currentPlayer]);
+
+  const effectiveTeamMode: WatchTeamMode = useMemo(() => {
+    if (watchControlMode === "shared") return "all";
+    if (assignedTeam) return assignedTeam;
+    if (initialTeamMode === "red" || initialTeamMode === "blue") return initialTeamMode;
+    return "view";
+  }, [assignedTeam, initialTeamMode, watchControlMode]);
+
+  const canStartWatchBridge = Boolean(
+    activeLive &&
+      (watchControlMode === "shared" ||
+        effectiveTeamMode === "red" ||
+        effectiveTeamMode === "blue")
+  );
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const prevLiveIdRef = useRef<string | null>(activeLive?.id ?? null);
-
-  const qrWatchUrl = useMemo(() => {
-    const suffix = qrTab === "all" ? "/watch" : `/watch?team=${qrTab}`;
-    return typeof window !== "undefined" ? `${window.location.origin}${suffix}` : suffix;
-  }, [qrTab]);
+  const lastBrowserPauseRef = useRef<number>(0);
+  const browserSharedNextRef = useRef<number | null>(null);
+  const browserSharedPrevRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!showQr) return;
-    QRCode.toDataURL(qrWatchUrl, { width: 180, margin: 1 })
-      .then(setQrUrl)
-      .catch(() => {});
-  }, [showQr, qrWatchUrl]);
+    const syncNativeStatus = () => {
+      const bridge = getNativeWatchBridge();
+      setHasNativeBridge(Boolean(bridge));
+      if (bridge) {
+        void bridge
+          .getStatus()
+          .then((st) => {
+            if (st?.running) {
+              setWristSyncOn(true);
+              setNativeError(st.lastError || "");
+              setNativeStatusText(
+                `${st.role?.toUpperCase() || "READY"}${st.title ? ` · ${st.title}` : ""}`
+              );
+              if (
+                activeLive &&
+                ((typeof st.scoreA === "number" && st.scoreA !== activeLive.score_a) ||
+                  (typeof st.scoreB === "number" && st.scoreB !== activeLive.score_b) ||
+                  (st.matchId && st.matchId !== activeLive.id))
+              ) {
+                void onRefresh();
+              }
+            } else {
+              setNativeError("");
+              setNativeStatusText("");
+            }
+          })
+          .catch(() => {});
+      }
+    };
+    const t = window.setTimeout(syncNativeStatus, 0);
+    const id = window.setInterval(syncNativeStatus, 1000);
+    return () => {
+      window.clearTimeout(t);
+      window.clearInterval(id);
+    };
+  }, [activeLive, onRefresh]);
 
-  // Detect automatic transition to next game when the opposing watch caps a match
   useEffect(() => {
     const prevId = prevLiveIdRef.current;
     const currId = activeLive?.id ?? null;
@@ -171,14 +204,8 @@ export function WatchTab({
       const prevMatch = matches.find((m) => m.id === prevId);
       if (prevMatch && prevMatch.status === "completed") {
         const wLabel = prevMatch.winner === "A" ? "Red" : "Blue";
-        const msg = `🏆 ${wLabel} won ${prevMatch.score_a}–${prevMatch.score_b}! Saved to Ranks · Next game live (0–0)!`;
-        const showTimer = window.setTimeout(() => {
-          setGameTransitionMsg(msg);
-          setOptimisticScores({ matchId: currId, a: 0, b: 0 });
-        }, 0);
-        if (typeof navigator !== "undefined" && navigator.vibrate) {
-          navigator.vibrate([80, 40, 80]);
-        }
+        const msg = `🏆 ${wLabel} won ${prevMatch.score_a}-${prevMatch.score_b}! Saved · Next game 0-0`;
+        const showTimer = window.setTimeout(() => setGameTransitionMsg(msg), 0);
         const hideTimer = window.setTimeout(() => setGameTransitionMsg(null), 4000);
         prevLiveIdRef.current = currId;
         return () => {
@@ -231,19 +258,17 @@ export function WatchTab({
           teamBIds: blueIds,
           courtNumber: 1,
           targetPoints,
-          winByTwo: true,
+          winByTwo,
           matchDate: todayDate,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        notify(data.error || "Could not start live sync match.");
+        notify(data.error || "Could not start match.");
         return;
       }
-      setOptimisticScores({ matchId: data.match.id, a: 0, b: 0 });
       await onRefresh();
-      setLiveOpen(true);
-      notify("Live match synced across Red & Blue Watches!");
+      notify("Match started! Choose Watch mode below.");
     } finally {
       setSaving(false);
     }
@@ -251,22 +276,9 @@ export function WatchTab({
 
   const sendScoreDelta = useCallback(
     async (side: "A" | "B", delta: 1 | -1) => {
-      if (!activeLive) return;
-      if (teamMode === "red" && side === "B") return;
-      if (teamMode === "blue" && side === "A") return;
-
-      const baseA =
-        optimisticScores?.matchId === activeLive.id
-          ? optimisticScores.a
-          : activeLive.score_a;
-      const baseB =
-        optimisticScores?.matchId === activeLive.id
-          ? optimisticScores.b
-          : activeLive.score_b;
-
-      const nextA = side === "A" ? Math.max(0, baseA + delta) : baseA;
-      const nextB = side === "B" ? Math.max(0, baseB + delta) : baseB;
-      setOptimisticScores({ matchId: activeLive.id, a: nextA, b: nextB });
+      if (!activeLive || effectiveTeamMode === "view") return;
+      if (effectiveTeamMode === "red" && side === "B") return;
+      if (effectiveTeamMode === "blue" && side === "A") return;
 
       const action =
         side === "A"
@@ -280,56 +292,73 @@ export function WatchTab({
       const res = await fetch(`/api/matches/${activeLive.id}/score`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, autoNext: delta === 1 }),
+        body: JSON.stringify({
+          action,
+          autoNext: delta === 1,
+          sharedMode: effectiveTeamMode === "all",
+        }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         match?: Match;
         nextMatch?: Match;
+        error?: string;
       };
-      if (!res.ok) return;
-
-      if (data.match?.status === "completed" && data.nextMatch) {
-        const wLabel = data.match.winner === "A" ? "Red" : "Blue";
-        const msg = `🏆 ${wLabel} won ${data.match.score_a}–${data.match.score_b}! Saved to Ranks · Next game started (0–0)!`;
-        setGameTransitionMsg(msg);
-        setOptimisticScores({ matchId: data.nextMatch.id, a: 0, b: 0 });
-        prevLiveIdRef.current = data.nextMatch.id;
-        if (typeof navigator !== "undefined" && navigator.vibrate) {
-          navigator.vibrate([80, 40, 80]);
-        }
-        window.setTimeout(() => setGameTransitionMsg(null), 4000);
-        await onRefresh();
+      if (!res.ok) {
+        if (data.error) notify(data.error);
         return;
       }
-
-      if (data.match) {
-        setOptimisticScores({
-          matchId: data.match.id,
-          a: data.match.score_a,
-          b: data.match.score_b,
-        });
-      }
+      await onRefresh();
     },
-    [activeLive, onRefresh, optimisticScores, teamMode]
+    [activeLive, effectiveTeamMode, notify, onRefresh]
   );
 
-  // Sync live score to Bluetooth smartwatch Music Controls (Nothing CMF / Fire-Boltt / boAt)
-  const liveScoreA = activeLive
-    ? optimisticScores?.matchId === activeLive.id
-      ? optimisticScores.a
-      : activeLive.score_a
-    : 0;
-  const liveScoreB = activeLive
-    ? optimisticScores?.matchId === activeLive.id
-      ? optimisticScores.b
-      : activeLive.score_b
-    : 0;
+  useEffect(() => {
+    const bridge = getNativeWatchBridge();
+    if (!bridge || !wristSyncOn) return;
+    void bridge
+      .updateConfig({
+        baseUrl: typeof window !== "undefined" ? window.location.origin : "",
+        cookieHeader: typeof document !== "undefined" ? document.cookie : "",
+        playerId,
+        playerName,
+        fallbackRole: effectiveTeamMode,
+        speakScores,
+        notifyEveryPoint,
+      })
+      .catch(() => {});
+  }, [effectiveTeamMode, notifyEveryPoint, playerId, playerName, speakScores, wristSyncOn]);
 
   const toggleWristSync = useCallback(async () => {
+    const bridge = getNativeWatchBridge();
+    if (!wristSyncOn && !canStartWatchBridge) {
+      notify("Select your team profile or Shared mode first.");
+      return;
+    }
+    if (bridge) {
+      if (wristSyncOn) {
+        await bridge.stopService().catch(() => {});
+        setWristSyncOn(false);
+        notify("Watch sync stopped.");
+        return;
+      }
+      await bridge.startService({
+        baseUrl: typeof window !== "undefined" ? window.location.origin : "",
+        cookieHeader: typeof document !== "undefined" ? document.cookie : "",
+        playerId,
+        playerName,
+        fallbackRole: effectiveTeamMode,
+        speakScores,
+        notifyEveryPoint,
+      });
+      setWristSyncOn(true);
+      notify("Watch sync ON!");
+      return;
+    }
+
     if (wristSyncOn) {
       audioRef.current?.pause();
       setWristSyncOn(false);
-      notify("Wrist Music Sync paused.");
+      notify("Watch sync stopped.");
       return;
     }
     try {
@@ -340,51 +369,107 @@ export function WatchTab({
       }
       await audioRef.current.play();
       setWristSyncOn(true);
-      notify("Wrist Music Sync ON — check Music screen on your watch!");
+      notify("Watch sync ON!");
     } catch {
-      notify("Tap again to allow Bluetooth watch media sync.");
+      notify("Tap again to allow Watch sync.");
     }
-  }, [notify, wristSyncOn]);
+  }, [
+    canStartWatchBridge,
+    effectiveTeamMode,
+    notify,
+    notifyEveryPoint,
+    playerId,
+    playerName,
+    speakScores,
+    wristSyncOn,
+  ]);
 
   useEffect(() => {
-    if (!wristSyncOn || typeof navigator === "undefined" || !("mediaSession" in navigator)) {
+    if (
+      hasNativeBridge ||
+      !wristSyncOn ||
+      !activeLive ||
+      typeof navigator === "undefined" ||
+      !("mediaSession" in navigator)
+    ) {
       return;
     }
-    if (!activeLive) return;
     const ms = navigator.mediaSession;
-    const teamTag =
-      teamMode === "red"
-        ? "Red Watch (⏭ +1 Red)"
-        : teamMode === "blue"
-          ? "Blue Watch (⏭ +1 Blue)"
-          : "⏭ +1 Red · ⏮ +1 Blue";
     try {
       ms.metadata = new MediaMetadata({
-        title: `Red ${liveScoreA} - ${liveScoreB} Blue`,
-        artist: `${teamTag} · To ${activeLive.target_points}`,
-        album: "DBS OJIs Live",
+        title: `${activeLive.score_a} - ${activeLive.score_b}`,
+        artist: effectiveTeamMode === "all" ? "Shared" : `${effectiveTeamMode.toUpperCase()} Watch`,
+        album: "DBS OJIs",
       });
       ms.playbackState = "playing";
     } catch {
-      // Ignore on browsers without MediaMetadata constructor support
+      // Ignore if MediaMetadata is unsupported
     }
 
     const onNext = () => {
-      if (teamMode === "blue") void sendScoreDelta("B", 1);
+      if (effectiveTeamMode === "view") return;
+      if (effectiveTeamMode === "all") {
+        if (browserSharedNextRef.current) {
+          window.clearTimeout(browserSharedNextRef.current);
+          browserSharedNextRef.current = null;
+          void sendScoreDelta("B", -1);
+          return;
+        }
+        browserSharedNextRef.current = window.setTimeout(() => {
+          browserSharedNextRef.current = null;
+          void sendScoreDelta("B", 1);
+        }, 400);
+        return;
+      }
+      if (effectiveTeamMode === "blue") void sendScoreDelta("B", 1);
       else void sendScoreDelta("A", 1);
     };
+
     const onPrev = () => {
-      if (teamMode === "red") void sendScoreDelta("A", -1);
-      else if (teamMode === "blue") void sendScoreDelta("B", -1);
-      else void sendScoreDelta("B", 1);
+      if (effectiveTeamMode === "view") return;
+      if (effectiveTeamMode === "all") {
+        if (browserSharedPrevRef.current) {
+          window.clearTimeout(browserSharedPrevRef.current);
+          browserSharedPrevRef.current = null;
+          void sendScoreDelta("A", -1);
+          return;
+        }
+        browserSharedPrevRef.current = window.setTimeout(() => {
+          browserSharedPrevRef.current = null;
+          void sendScoreDelta("A", 1);
+        }, 400);
+        return;
+      }
+      if (effectiveTeamMode === "red") void sendScoreDelta("A", -1);
+      else void sendScoreDelta("B", -1);
     };
+
+    const onPauseOrPlay = () => {
+      const now = Date.now();
+      const diff = now - lastBrowserPauseRef.current;
+      if (lastBrowserPauseRef.current > 0 && diff >= 120 && diff <= 1100) {
+        lastBrowserPauseRef.current = 0;
+        void fetch(`/api/matches/${activeLive.id}/score`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "reset" }),
+        }).then(() => onRefresh());
+        return;
+      }
+      if (diff > 150) lastBrowserPauseRef.current = now;
+    };
+
     ms.setActionHandler("nexttrack", onNext);
     ms.setActionHandler("previoustrack", onPrev);
+    ms.setActionHandler("play", onPauseOrPlay);
+    ms.setActionHandler("pause", onPauseOrPlay);
     return () => {
       ms.setActionHandler("nexttrack", null);
       ms.setActionHandler("previoustrack", null);
+      ms.setActionHandler("play", null);
+      ms.setActionHandler("pause", null);
     };
-  }, [activeLive, liveScoreA, liveScoreB, sendScoreDelta, teamMode, wristSyncOn]);
+  }, [activeLive, effectiveTeamMode, hasNativeBridge, onRefresh, sendScoreDelta, wristSyncOn]);
 
   useEffect(() => {
     return () => {
@@ -392,10 +477,28 @@ export function WatchTab({
     };
   }, []);
 
+  async function resetLiveMatch() {
+    if (!activeLive) return;
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/matches/${activeLive.id}/score`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset" }),
+      });
+      if (res.ok) {
+        await onRefresh();
+        notify("Scores reset to 0 - 0.");
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function finishLiveMatch() {
     if (!activeLive) return;
-    if (liveScoreA === liveScoreB) {
-      notify("Need a winner before ending, or tap Cancel.");
+    if (activeLive.score_a === activeLive.score_b) {
+      notify("Scores are tied — use Trash icon to cancel.");
       return;
     }
     setSaving(true);
@@ -405,20 +508,22 @@ export function WatchTab({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "finish_now",
-          scoreA: liveScoreA,
-          scoreB: liveScoreB,
+          scoreA: activeLive.score_a,
+          scoreB: activeLive.score_b,
           autoNext: false,
         }),
       });
-      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
         notify(data.error || "Could not finish match.");
         return;
       }
-      setOptimisticScores(null);
+      if (wristSyncOn) {
+        await getNativeWatchBridge()?.stopService().catch(() => {});
+        setWristSyncOn(false);
+      }
       await onRefresh();
-      setLiveOpen(false);
-      notify("Match saved & session ended!");
+      notify("Match saved!");
     } finally {
       setSaving(false);
     }
@@ -433,265 +538,192 @@ export function WatchTab({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "delete" }),
       });
-      setOptimisticScores(null);
+      if (wristSyncOn) {
+        await getNativeWatchBridge()?.stopService().catch(() => {});
+        setWristSyncOn(false);
+      }
       await onRefresh();
-      setLiveOpen(false);
-      notify("Stopped live session.");
+      notify("Match cancelled.");
     } finally {
       setSaving(false);
     }
   }
 
-  const showLiveScreen =
-    Boolean(activeLive) && (liveOpen || (Boolean(autoOpenLive) && !dismissedAutoOpen));
+  function teamNames(ids: string[]) {
+    return ids.map((id) => players.find((p) => p.id === id)?.name ?? "?").join(" & ");
+  }
 
-  if (showLiveScreen && activeLive) {
-    const cap = getCapForTarget(activeLive.target_points);
+  if (activeLive) {
     return (
-      <div className="fixed inset-0 z-50 flex flex-col bg-black">
-        <div className="flex items-center justify-between px-3 py-2 bg-black text-white text-[11px] font-bold gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setLiveOpen(false);
-              setDismissedAutoOpen(true);
-            }}
-            className="px-2 py-1 text-slate-300"
-          >
-            Back
-          </button>
-          <span className="flex items-center gap-1.5 text-emerald-300 truncate">
-            <span className="w-2 h-2 rounded-full bg-lime-400 animate-ping shrink-0" />
-            {teamMode === "red"
-              ? "RED WATCH"
-              : teamMode === "blue"
-                ? "BLUE WATCH"
-                : "LIVE"}{" "}
-            · {activeLive.target_points} (cap {cap})
-          </span>
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => void toggleWristSync()}
-              title="Sync with Nothing/Fire-Boltt/boAt Music controls"
-              className={`p-1.5 rounded-lg border ${
-                wristSyncOn
-                  ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
-                  : "border-slate-700 text-slate-400"
-              }`}
-            >
-              <Bluetooth className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={cancelLiveMatch}
-              disabled={saving}
-              title="End session / cancel current game"
-              className="p-1.5 text-rose-400"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={finishLiveMatch}
-              disabled={saving}
-              className="px-2 py-1 text-lime-300"
-            >
-              {saving ? "…" : "End"}
-            </button>
-          </div>
-        </div>
-
+      <div className="space-y-4">
         {gameTransitionMsg && (
-          <div className="bg-emerald-500 text-slate-950 text-center text-xs font-extrabold py-2 px-3 animate-pulse">
+          <div className="rounded-2xl bg-emerald-500 text-slate-950 text-center text-xs font-extrabold py-2 px-3">
             {gameTransitionMsg}
           </div>
         )}
 
-        <div className="flex-1 flex flex-col sm:flex-row min-h-0">
-          <TeamHalf
-            color="red"
-            label="Red"
-            players={players.filter((p) => activeLive.team_a_ids.includes(p.id))}
-            score={liveScoreA}
-            locked={teamMode === "blue"}
-            onPoint={(d) => void sendScoreDelta("A", d)}
-          />
-          <TeamHalf
-            color="blue"
-            label="Blue"
-            players={players.filter((p) => activeLive.team_b_ids.includes(p.id))}
-            score={liveScoreB}
-            locked={teamMode === "red"}
-            onPoint={(d) => void sendScoreDelta("B", d)}
-          />
-        </div>
+        <section className="rounded-3xl bg-slate-900/90 border border-emerald-500/40 p-4 space-y-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="inline-flex items-center gap-1.5 font-extrabold text-emerald-300">
+              <Radio className="w-4 h-4 animate-pulse" />
+              Live · To {activeLive.target_points}
+              <span className="text-[10px] font-semibold text-slate-400">
+                ({activeLive.win_by_two ? "Deuce" : "Exact"})
+              </span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={resetLiveMatch}
+                disabled={saving}
+                title="Reset 0 - 0"
+                className="p-1.5 rounded-lg bg-slate-800 text-slate-300"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={cancelLiveMatch}
+                disabled={saving}
+                title="Cancel match"
+                className="p-1.5 rounded-lg bg-slate-800 text-rose-400"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={finishLiveMatch}
+                disabled={saving}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-bold"
+              >
+                End
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 items-center text-center py-2.5 rounded-2xl bg-slate-950 border border-slate-800">
+            <div className="px-2">
+              <div className="text-[10px] font-bold text-rose-300 uppercase">Red</div>
+              <div className="text-xs font-semibold text-white truncate">
+                {teamNames(activeLive.team_a_ids)}
+              </div>
+            </div>
+            <div className="text-2xl font-black font-mono text-white">
+              {activeLive.score_a} - {activeLive.score_b}
+            </div>
+            <div className="px-2">
+              <div className="text-[10px] font-bold text-sky-300 uppercase">Blue</div>
+              <div className="text-xs font-semibold text-white truncate">
+                {teamNames(activeLive.team_b_ids)}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-950 border border-slate-800 p-1 text-xs font-bold">
+            {(
+              [
+                { id: "profile", label: "👤 My Team Only" },
+                { id: "shared", label: "⚖️ Shared" },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setWatchControlMode(m.id)}
+                className={`py-2 rounded-xl transition ${
+                  watchControlMode === m.id
+                    ? "bg-emerald-500 text-slate-950"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="text-xs font-semibold text-slate-300 px-1 flex items-center justify-between gap-2">
+            <span className="truncate">
+              {watchControlMode === "shared"
+                ? "⏮ Red (+1 / 2× −1) · ⏭ Blue (+1 / 2× −1)"
+                : assignedTeam === "red"
+                  ? "🔴 Red Watch · ⏭ +1 · ⏮ −1"
+                  : assignedTeam === "blue"
+                    ? "🔵 Blue Watch · ⏭ +1 · ⏮ −1"
+                    : "Not in Red/Blue — use Shared or sign in as a player."}
+            </span>
+            <span
+              className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                wristSyncOn
+                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                  : "bg-slate-950 text-slate-400 border border-slate-800"
+              }`}
+            >
+              {wristSyncOn ? "Watch ON" : "Watch OFF"}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setSpeakScores((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-xl border font-bold ${
+                speakScores
+                  ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-200"
+                  : "bg-slate-950 border-slate-800 text-slate-400"
+              }`}
+            >
+              {speakScores ? "🔊 Voice ON" : "🔇 Voice OFF"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setNotifyEveryPoint((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-xl border font-bold ${
+                notifyEveryPoint
+                  ? "bg-sky-500/15 border-sky-400/40 text-sky-200"
+                  : "bg-slate-950 border-slate-800 text-slate-400"
+              }`}
+            >
+              {notifyEveryPoint ? "🔔 Point Alerts" : "🔔 Win Alerts"}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={!wristSyncOn && !canStartWatchBridge}
+            onClick={() => void toggleWristSync()}
+            className={`w-full py-3 rounded-2xl text-xs font-extrabold transition disabled:opacity-40 flex items-center justify-center gap-1.5 ${
+              wristSyncOn
+                ? "bg-rose-500/20 border border-rose-500/40 text-rose-200"
+                : "bg-emerald-500 text-slate-950"
+            }`}
+          >
+            <Bluetooth className="w-4 h-4" />
+            {wristSyncOn ? "Stop Watch Sync" : "Start Watch Sync"}
+          </button>
+
+          {nativeError && (
+            <div className="text-[11px] font-semibold text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-1.5">
+              ⚠ {nativeError}
+            </div>
+          )}
+
+          {hasNativeBridge && wristSyncOn && nativeStatusText && !nativeError && (
+            <div className="text-[11px] font-mono text-emerald-300 px-1">
+              {nativeStatusText}
+            </div>
+          )}
+        </section>
       </div>
     );
   }
 
   return (
     <div className="space-y-4">
-      {activeLive && (
-        <section className="rounded-3xl bg-emerald-950/60 border border-emerald-500/40 p-4 space-y-2.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 font-extrabold text-emerald-300">
-              <Radio className="w-4 h-4 animate-pulse" />
-              Live Match Syncing (Auto-Next ON)
-            </span>
-            <span className="font-mono font-black text-white text-sm">
-              {activeLive.score_a} - {activeLive.score_b}
-            </span>
-          </div>
-          <p className="text-xs text-slate-200">
-            Red:{" "}
-            {activeLive.team_a_ids
-              .map((id) => players.find((p) => p.id === id)?.name ?? "?")
-              .join(" & ")}{" "}
-            vs Blue:{" "}
-            {activeLive.team_b_ids
-              .map((id) => players.find((p) => p.id === id)?.name ?? "?")
-              .join(" & ")}
-          </p>
-
-          <div className="grid grid-cols-3 gap-1.5 text-[11px] font-bold">
-            {(
-              [
-                { id: "red", label: "🔴 Red Watch" },
-                { id: "blue", label: "🔵 Blue Watch" },
-                { id: "all", label: "⚖️ Both Sides" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setTeamMode(opt.id)}
-                className={`py-2 rounded-xl border transition ${
-                  teamMode === opt.id
-                    ? "bg-white text-slate-950 border-white"
-                    : "bg-slate-950/70 text-slate-300 border-slate-800"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setLiveOpen(true)}
-            className="w-full py-2.5 rounded-2xl bg-emerald-500 text-slate-950 font-extrabold text-xs"
-          >
-            Open{" "}
-            {teamMode === "red"
-              ? "Red Watch"
-              : teamMode === "blue"
-                ? "Blue Watch"
-                : "Split Screen"}{" "}
-            Scoreboard
-          </button>
-        </section>
-      )}
-
       <section className="rounded-3xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h2 className="text-base font-extrabold text-white flex items-center gap-2">
-              <Watch className="w-4 h-4 text-rose-400" />
-              Red &amp; Blue Watch Sync
-            </h2>
-            <p className="text-[11px] text-slate-400">
-              Each team opens their own Watch URL: Red only scores Red, Blue only scores Blue, and capping auto-saves &amp; starts the next game.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowQr((v) => !v)}
-            className="p-2 rounded-xl bg-slate-800 text-slate-200 shrink-0"
-            title="Red & Blue Watch Links"
-          >
-            <QrCode className="w-4 h-4" />
-          </button>
-        </div>
-
-        {showQr && (
-          <div className="rounded-2xl bg-slate-950 border border-slate-800 p-3 space-y-3">
-            <div className="grid grid-cols-3 gap-1.5 text-[11px] font-bold">
-              {(
-                [
-                  { id: "red", label: "🔴 Red Watch" },
-                  { id: "blue", label: "🔵 Blue Watch" },
-                  { id: "all", label: "⚖️ Shared" },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setQrTab(t.id)}
-                  className={`py-1.5 rounded-xl border ${
-                    qrTab === t.id
-                      ? "bg-emerald-500 text-slate-950 border-emerald-400"
-                      : "bg-slate-900 text-slate-300 border-slate-800"
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-            <div className="flex flex-col sm:flex-row items-center gap-3">
-              {qrUrl && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={qrUrl} alt="Watch URL QR" className="w-24 h-24 rounded-xl bg-white p-1" />
-              )}
-              <div className="flex-1 min-w-0 space-y-2 w-full">
-                <div className="text-[11px] text-slate-400">
-                  {qrTab === "red"
-                    ? "Red team opens this link (Red taps +1, Blue is locked view-only):"
-                    : qrTab === "blue"
-                      ? "Blue team opens this link (Blue taps +1, Red is locked view-only):"
-                      : "Shared referee view (both halves clickable):"}
-                </div>
-                <div className="text-xs font-mono text-emerald-300 break-all bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-800">
-                  {qrWatchUrl}
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await navigator.clipboard.writeText(qrWatchUrl);
-                    notify(`Copied ${qrTab.toUpperCase()} Watch URL!`);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-white"
-                >
-                  <Copy className="w-3.5 h-3.5 text-emerald-400" />
-                  Copy Link
-                </button>
-              </div>
-            </div>
-            <p className="text-[10px] text-slate-400 leading-relaxed border-t border-slate-800 pt-2">
-              <strong className="text-slate-300">Nothing / Fire-Boltt / boAt:</strong> these watches don&apos;t have a web browser, so open each team&apos;s Watch link on a phone paired to their watch and tap the <Bluetooth className="w-3 h-3 inline text-emerald-300" /> Bluetooth icon on the scoreboard to see scores on the watch&apos;s Music screen and tap Next (⏭) to add points for your team only.
-            </p>
-          </div>
-        )}
-
-        <div className="flex items-center justify-between text-xs bg-slate-950/70 rounded-xl px-3 py-2 border border-slate-800">
-          <span className="text-slate-400 font-semibold">Match Target</span>
-          <div className="flex gap-1.5">
-            {[11, 15, 21].map((pts) => (
-              <button
-                key={pts}
-                type="button"
-                onClick={() => setTargetPoints(pts)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                  targetPoints === pts
-                    ? "bg-emerald-500 text-slate-950"
-                    : "bg-slate-800 text-slate-300"
-                }`}
-              >
-                {pts} pts
-              </button>
-            ))}
-          </div>
-        </div>
+        <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+          <Watch className="w-4 h-4 text-rose-400" />
+          Watch Match
+        </h2>
 
         <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-950 border border-slate-800 p-1 text-xs font-bold">
           {(
@@ -721,6 +753,56 @@ export function WatchTab({
           ))}
         </div>
 
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs bg-slate-950/70 rounded-xl px-3 py-2 border border-slate-800">
+            <span className="text-slate-400 font-semibold">Target</span>
+            <div className="flex gap-1.5">
+              {[11, 15, 21].map((pts) => (
+                <button
+                  key={pts}
+                  type="button"
+                  onClick={() => setTargetPoints(pts)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                    targetPoints === pts
+                      ? "bg-emerald-500 text-slate-950"
+                      : "bg-slate-800 text-slate-300"
+                  }`}
+                >
+                  {pts} pts
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between text-xs bg-slate-950/70 rounded-xl px-3 py-2 border border-slate-800">
+            <span className="text-slate-400 font-semibold">End rule</span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setWinByTwo(false)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                  !winByTwo
+                    ? "bg-emerald-500 text-slate-950"
+                    : "bg-slate-800 text-slate-300"
+                }`}
+              >
+                First to {targetPoints}
+              </button>
+              <button
+                type="button"
+                onClick={() => setWinByTwo(true)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                  winByTwo
+                    ? "bg-emerald-500 text-slate-950"
+                    : "bg-slate-800 text-slate-300"
+                }`}
+              >
+                Win by 2
+              </button>
+            </div>
+          </div>
+        </div>
+
         <TeamSplitPicker
           players={players}
           redIds={redIds}
@@ -735,8 +817,9 @@ export function WatchTab({
           onClick={startSyncedMatch}
           className="w-full py-3 rounded-2xl bg-gradient-to-r from-rose-500 to-sky-500 text-white font-extrabold disabled:opacity-50"
         >
-          {saving ? "Starting…" : "Start Live Watch Sync"}
+          {saving ? "Starting…" : "Start Match"}
         </button>
+
         {onExit && (
           <button type="button" onClick={onExit} className="w-full text-[11px] text-slate-500">
             Back

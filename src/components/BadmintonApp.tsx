@@ -246,7 +246,13 @@ export function BadmintonApp() {
           <ScoreHubTab
             state={state}
             onRefresh={fetchState}
-            onOpenAuth={() => setAuthModalOpen(true)}
+            onOpenAuth={() => {
+              if (hasLiveMatch && state.currentPlayer) {
+                notify("Finish the live match before switching profiles.");
+                return;
+              }
+              setAuthModalOpen(true);
+            }}
             notify={notify}
           />
         )}
@@ -299,6 +305,7 @@ export function BadmintonApp() {
         <PlayerAuthModal
           players={state.players}
           currentPlayer={state.currentPlayer}
+          hasLiveMatch={hasLiveMatch}
           canClose={true}
           onClose={() => setAuthModalOpen(false)}
           onSuccess={fetchState}
@@ -309,8 +316,13 @@ export function BadmintonApp() {
         <ProfilePanel
           key={state.currentPlayer?.id || "anon"}
           state={state}
+          hasLiveMatch={hasLiveMatch}
           onClose={() => setProfileOpen(false)}
           onOpenAuth={() => {
+            if (hasLiveMatch && state.currentPlayer) {
+              notify("Finish the live match before switching profiles.");
+              return;
+            }
             setProfileOpen(false);
             setAuthModalOpen(true);
           }}
